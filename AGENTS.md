@@ -40,6 +40,16 @@ owner's private Synexia workspace. This repository's own rules, licences and his
 never rebase or force-push the default branch; licensing is the owner's call. Policy record only:
 not evidence that any code here has been processed or verified.
 
+<!-- MOP-M3-ROLES-AS-NEEDED-20261227 -->
+**MOP/M3 design roles, as needed.** For every code change, identify what contract
+callers depend on, what shared invariant or lifecycle needs enforcement, and
+what concrete behavior must run. Reuse an interface, an abstract base or a
+language-native equivalent only when it has that job. Record the roles reused,
+added or not needed. Do not generate empty layers, force inheritance onto
+helpers or data, or break existing contracts. Verify the selected roles and
+behavior with the existing recipe and gates.
+<!-- /MOP-M3-ROLES-AS-NEEDED-20261227 -->
+
 ## Fix bugs from the log (owner, 2026-12-25)
 <!-- MOP-LOG-FIRST-FIX-2026-12-25-1 -->
 Bugs are fixed with the same drill-down logging that scaffolds new code. Reproduce the failure
