@@ -78,6 +78,19 @@ final class RecipeMemoryTest {
     }
 
     @Test
+    void repeatedAdaptationCannotReturnAnAlreadyRejectedChild() throws IOException {
+        var memory = new RecipeMemory(store);
+        String input = text(BEFORE);
+        String id = memory.record(plan(), input, text(AFTER));
+        assertEquals(VERIFIED, memory.review(report(id, PASS)));
+        String revised = input.replace("Example", "Second");
+        var child = memory.adapt(id, "second", revised);
+        assertEquals(BLOCKED, memory.review(report(child.id(), FAIL)));
+        assertEquals(VERIFIED, memory.state(id));
+        assertThrows(IllegalStateException.class, () -> memory.adapt(id, "second", revised));
+    }
+
+    @Test
     void mismatchIsRetainedAndCanBeRefinedWithoutErasingTheFailure() throws IOException {
         var memory = new RecipeMemory(store);
         String source = text(BEFORE);

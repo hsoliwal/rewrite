@@ -3,6 +3,7 @@ package com.synexia.m3.memory;
 
 import com.synexia.m3.memory.RecipeIndex.Document;
 import com.synexia.m3.memory.RecipeIndex.Hit;
+import com.synexia.m3.memory.RecipeIndex.Query;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -18,6 +19,54 @@ class RecipeIndexTest {
     private static final Document OTHER = new Document(
             "b", "change method name", Set.of("java", "scope:class"));
     private final RecipeIndex index = new RecipeIndex(List.of(OTHER, CHANGE));
+
+    @Test
+    void tagOnlyUnionExplainsEachMatchAndHonorsWholeTagVetoes() {
+        Set<String> any = Set.of("Scope:Method", " migration ", "scope:class", "absent");
+        var a = new Hit("a", 1000, Set.of("scope:method", "migration"));
+        var b = new Hit("b", 1000, Set.of("scope:class"));
+        assertEquals(List.of(a, b), index.search(new Query(" ", Set.of(), any, Set.of(), 100)));
+        assertEquals(List.of(b), index.search(new Query("", Set.of(), any, Set.of("ＭＩＧＲＡＴＩＯＮ"), 1)));
+        assertTrue(index.search(new Query("", Set.of("java"), Set.of("method"), Set.of(), 1)).isEmpty());
+        assertTrue(index.search(new Query("", Set.of("java"), any, Set.of("JAVA"), 1)).isEmpty());
+    }
+
+    @Test
+    void combinedTagGroupsFilterBeforeTopKWithoutChangingTextScores() {
+        var query = new Query("chagne", Set.of("ＪＡＶＡ"), Set.of("scope:class", "migration"),
+                Set.of("scope:method"), 1);
+        int score = index.search("chagne", Set.of(), 2).getLast().score();
+        assertTrue(score > 0 && score < 1000);
+        assertEquals(List.of(new Hit("b", score, Set.of("java", "scope:class"))), index.search(query));
+        assertEquals(List.of(new Hit("b", score, Set.of())),
+                index.search(new Query("chagne", Set.of(), Set.of(), Set.of("migration"), 1)));
+        assertTrue(index.search(new Query("change", Set.of("migration"), Set.of("scope:class"),
+                Set.of(), 1)).isEmpty());
+    }
+
+    @Test
+    void noPositiveSignalGivesNoHitsAndEligibilityComesBeforeTheLimit() {
+        assertTrue(index.search(new Query("", Set.of(), Set.of(), Set.of("migration"), 1)).isEmpty());
+        assertTrue(index.search(new Query("...", Set.of(), Set.of("java"), Set.of(), 1)).isEmpty());
+        var query = new Query("change", Set.of(), Set.of("java"), Set.of(), 1);
+        assertEquals(List.of(new Hit("b", 1000, Set.of("java"))), index.search(query, "b"::equals));
+        assertEquals(index.search("change", Set.of("java"), 1, "b"::equals), index.search(query, "b"::equals));
+    }
+
+    @Test
+    void boundedQueriesFreezeNormalizedFiltersAndLeaveLegacyLimitsAlone() {
+        var tags = new HashSet<>(Set.of("java", " ＪＡＶＡ "));
+        var query = new Query("", tags, tags, Set.of(" OTHER "), 100);
+        tags.clear();
+        assertEquals(Set.of("java"), query.all());
+        assertEquals(Set.of("java"), query.any());
+        assertEquals(Set.of("other"), query.exclude());
+        assertThrows(UnsupportedOperationException.class, query.any()::clear);
+        assertEquals(index.search("", Set.of("java"), Integer.MAX_VALUE), index.search(query));
+        assertThrows(IllegalArgumentException.class, () -> new Query("", tags, tags, tags, 0));
+        assertThrows(IllegalArgumentException.class, () -> new Query("", tags, tags, tags, 101));
+        assertThrows(IllegalArgumentException.class, () -> new Query("", tags, tags, Set.of("\u00a0"), 1));
+    }
 
     @Test
     void intersectsWholeTagsBeforeRankingAndKeepsTheMatchingTags() {

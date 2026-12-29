@@ -1,13 +1,15 @@
 # CpuLLM recipe memory
 
-A client hands the recorder a Java before/after pair and a structured plan.
+A client hands the recorder a Java before/after pair and the intent behind it.
+The recorder can infer a plan or validate a supplied one.
 It can ask for similar plans before spending another model call. A suggestion
 is useful even when its old proof cannot travel to the next file.
 
 ## Contract
 
-The unit of work is one UTF-8 Java compilation unit. The proposal identifies
-its source, task, revision parent, environment and dependency graph. A move ID
+The unit of work is one UTF-8 Java compilation unit. The metadata identifies
+the source, task, revision parent and environment. A supplied plan also
+identifies the dependency graph. A move ID
 binds that proposal to both file digests. The caller owns the context fingerprint
 (build, toolchain, classpath, module, policy and target identity) and must
 recompute it before reuse. The engine uses the JDK and its own parser classpath.
@@ -15,18 +17,42 @@ It never loads a recipe name as a class or writes to a source path.
 
 1. Search by intent and hard tag filters. Keep the score and gate state separate.
 2. For a verified hit with identical context and bytes, replay and check the result.
-3. On a miss, supply a new structured proposal or refine an earlier plan. The
+3. On a miss, capture the edited file or refine an earlier plan. The
    recorder checks the OpenRewrite result against the proposed output and runs
    the entire graph again. A no-op step, a changed second pass or a different
    result prevents verification.
 4. Record independent gate outcomes against the exact ID. A failure blocks that
    revision. Link corrections through the parent ID. A child starts with no proof.
 
+## Capture an edit without a hand-written plan
+
+Use `capture` with [metadata](examples/metadata.json), a Java input and the
+model's proposed result. Its metadata has no recipe names, options or steps.
+The recorder uses the attributed OpenRewrite Java trees to compare explicit
+type uses outside imports and method calls in traversal order. It proposes
+class changes first. When a type changes, it reparses the intermediate file
+before constructing overload-specific method matchers. Repeated applications
+of the same substitution share a node. Each method node depends on all type
+nodes. That conservative ordering keeps a method matcher tied to the types
+it was inferred against. The host still executes independent nodes serially.
+
+The comparison proposes a graph. An actual run must reproduce every byte
+of the supplied result and every step must be stable on a second run.
+A wrong result or refused graph is saved as `BLOCKED`. For example,
+ChangeType may print an import and a short name when the model kept the
+qualified name. That difference blocks the graph even if both forms compile. Unsupported edits,
+missing bindings, conflicting replacements, unchanged input and size limits
+produce searchable `RESIDUE` records with metadata and digests only. No
+residue can receive a passing review or run. Inspect it by ID with `residue`
+or search the separate index with `residues`. The inference limit is 32
+distinct substitutions. Changes to imports alone, arbitrary expression
+rewrites and missing project types may require explicit recipes.
+
 ## Try the queue repair
 
 The fixture deliberately repairs a bug. An empty queue used to throw. The
 requested behavior is to return null. The plan changes the type first, then
-matches a method on the new type. The input JSON lists these nodes in reverse
+matches a method on the new type. The optional explicit plan lists these nodes in reverse
 order. The parser must preserve the matching comment and string literal.
 
 From this directory, use a JDK 21, Maven 3.9 and Python 3.10 or later. Python
@@ -43,6 +69,8 @@ memory() {
         com.synexia.m3.memory.MemoryCli "$@"
 }
 store=$(mktemp -d)
+memory capture "$store" examples/metadata.json examples/before.txt examples/after.txt
+memory query "$store" examples/query.json
 memory record "$store" examples/proposal.json examples/before.txt examples/after.txt
 memory search "$store" "migraiton" java collections
 python3 examples/verify.py "$store"
@@ -54,7 +82,7 @@ memory adapt "$store" "$id" demo/java21/v2 "$store/another.txt"
 memory search "$store" "" java collections
 ```
 
-The misspelled query scores 700 out of 1000. The first status is
+The inferred and hand-written plans resolve to one move ID. The misspelled query scores 700 out of 1000. The first status is
 `CANDIDATE`. The example oracle recognizes only the pinned fixture move,
 compiles both files with warnings as errors, reproduces the exception, and
 checks the repaired behavior and the unchanged literal. After review the
@@ -73,7 +101,7 @@ Recipe options such as class names remain visible. Keep the directory private.
 | summary, tags | Searchable intent and 1 to 64 whole tags |
 | origin | Stable task, model invocation or source receipt reference |
 | context | Caller-supplied fingerprint of everything required for safe reuse |
-| parent | Empty for a first attempt, otherwise the full ID being refined |
+| parent | Empty for a first attempt, otherwise an earlier move ID. Reference a residue via origin |
 | steps | 1 to 256 unique occurrences with local IDs and required predecessor IDs |
 | CHANGE_TYPE | Fully qualified old and new type names, ignoring definitions |
 | CHANGE_METHOD_NAME | OpenRewrite method pattern and new name, ignoring definitions and overrides |
@@ -82,8 +110,7 @@ All steps run serially on the same compilation unit. A priority queue orders
 ready nodes by ID. Cycles, duplicate IDs and missing predecessors fail before
 execution. The next step sees reparsed Java. Only the two listed OpenRewrite
 operations can execute. Arbitrary diffs, unsupported operations, project-wide
-edits and other languages need separate work. Capture the structured proposal
-alongside the model answer. This module does not infer a general rule from a diff.
+edits and other languages need separate work. A move inferred from an edit must pass the same checks as a supplied plan.
 
 ## Query and refine
 
@@ -101,6 +128,10 @@ query. CLI results are limited to 100.
 
 | Command and arguments | Behavior |
 | --- | --- |
+| `capture` with metadata, original and edited file paths | Infer a typed graph and check its replay against the edit |
+| `capture-bound` with context, input SHA-256 and the three capture paths | Require both original bindings and reject drift before recording |
+| `query` with a [query file](examples/query.json) | Filter by all mandatory tags, at least one alternative if present and no excluded tags, then rank the text. Set the limit from 1 to 100 |
+| `residues` with a query file or `residue` with an ID | Find unsupported edits separately from executable moves |
 | `search` with query and optional tags | Includes failed counterexamples |
 | `lookup` with context, input SHA-256, query and optional tags | Applies bindings and removes blocked entries before the result limit. Empty context or digest omits that filter |
 | `record` with proposal, original and expected file paths | Retains a matching, refused or mismatched proposal under its content ID |
@@ -108,7 +139,7 @@ query. CLI results are limited to 100.
 | `review` with report path | Appends a trusted runner observation for one revision |
 | `history` with ID | Walks from the selected revision back to its root |
 | `replay` with ID, context and original path | Requires verified state, exact bindings, expected result and a stable second pass |
-| `adapt` with ID, context and new original path | Runs an explicitly selected verified plan. A different input or context starts a child with independent gates |
+| `adapt` with ID, context and new original path | Runs an explicitly selected verified plan. A different input or context starts a child with independent gates. A previously rejected child stays blocked |
 
 The command precedes the store in every invocation. Responses are JSON on
 standard output. A refused request returns exit code 2. A recorded failed

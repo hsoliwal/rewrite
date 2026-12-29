@@ -53,6 +53,23 @@ public final class RecipeIndex {
         }
     }
 
+    /**
+     * Bounded search with exact normalized tags. Require every {@code all} tag and at least
+     * one {@code any} tag if given. Any {@code exclude} match vetoes the document.
+     * Tag groups filter candidates without changing their lexical scores.
+     */
+    public record Query(String text, Set<String> all, Set<String> any, Set<String> exclude, int limit) {
+        public Query {
+            Objects.requireNonNull(text);
+            if (limit < 1 || limit > 100) {
+                throw new IllegalArgumentException("Expected a result limit of 1..100");
+            }
+            all = normalized(all);
+            any = normalized(any);
+            exclude = normalized(exclude);
+        }
+    }
+
     private record Rank(int slot, int score) {}
 
     /** Index an isolated snapshot. Reject duplicate ids and blank tags. */
@@ -100,16 +117,34 @@ public final class RecipeIndex {
         if (limit < 0) {
             throw new IllegalArgumentException("Negative result limit");
         }
-        Set<String> filters = new HashSet<>();
-        requiredTags.forEach(tag -> filters.add(tagKey(tag)));
-        Set<Integer> allowed = intersect(filters);
-        if (limit == 0 || (!filters.isEmpty() && allowed.isEmpty())) {
+        return search(query, normalized(requiredTags), Set.of(), Set.of(), limit, eligible);
+    }
+
+    /** Blank text requires a positive tag group. Exclusions alone never enumerate the catalogue. */
+    public List<Hit> search(Query query) {
+        return search(query, id -> true);
+    }
+
+    List<Hit> search(Query query, Predicate<String> eligible) {
+        return search(query.text(), query.all(), query.any(), query.exclude(), query.limit(), eligible);
+    }
+
+    private List<Hit> search(String query, Set<String> all, Set<String> any, Set<String> exclude,
+                             int limit, Predicate<String> eligible) {
+        boolean constrained = !all.isEmpty() || !any.isEmpty();
+        if (limit == 0 || (!constrained && query.isBlank())) {
             return List.of();
         }
+        Set<Integer> allowed = positiveSlots(all, any);
+        if (constrained && allowed.isEmpty()) {
+            return List.of();
+        }
+        Set<Integer> vetoed = union(exclude);
         Set<String> terms = tokens(query);
         Set<String> matched = new HashSet<>();
         Map<Integer, Long> totals = new HashMap<>();
         if (query.isBlank()) {
+            allowed.removeAll(vetoed);
             allowed.forEach(slot -> totals.put(slot, (long) EXACT));
         }
         for (String term : terms) {
@@ -117,7 +152,7 @@ public final class RecipeIndex {
             similarities(term).forEach((word, score) -> {
                 matched.add(word);
                 for (int slot : byToken.get(word)) {
-                    if (filters.isEmpty() || allowed.contains(slot)) {
+                    if ((!constrained || allowed.contains(slot)) && !vetoed.contains(slot)) {
                         best.merge(slot, score, Integer::max);
                     }
                 }
@@ -135,28 +170,40 @@ public final class RecipeIndex {
                 top.remove();
             }
         });
-        return top.stream().sorted(BEST).map(rank -> explain(rank, filters, matched)).toList();
+        return top.stream().sorted(BEST).map(rank -> explain(rank, all, any, matched)).toList();
     }
 
-    private Set<Integer> intersect(Set<String> filters) {
-        if (filters.isEmpty()) {
-            return Set.of();
+    private Set<Integer> union(Set<String> tags) {
+        Set<Integer> slots = new HashSet<>();
+        for (String tag : tags) {
+            slots.addAll(byTag.getOrDefault(tag, List.of()));
         }
-        List<List<Integer>> lists = filters.stream().map(tag -> byTag.getOrDefault(tag, List.of()))
+        return slots;
+    }
+
+    private Set<Integer> positiveSlots(Set<String> all, Set<String> any) {
+        if (all.isEmpty()) {
+            return union(any);
+        }
+        List<List<Integer>> lists = all.stream().map(tag -> byTag.getOrDefault(tag, List.of()))
                 .sorted(Comparator.comparingInt(List::size)).toList();
         Set<Integer> slots = new HashSet<>(lists.getFirst());
         for (int i = 1; i < lists.size() && !slots.isEmpty(); i++) {
             slots.retainAll(new HashSet<>(lists.get(i)));
         }
+        if (!any.isEmpty() && !slots.isEmpty()) {
+            slots.retainAll(union(any));
+        }
         return slots;
     }
 
-    private Hit explain(Rank rank, Set<String> filters, Set<String> matched) {
+    private Hit explain(Rank rank, Set<String> all, Set<String> any, Set<String> matched) {
         Document document = documents.get(rank.slot());
-        Set<String> tags = new HashSet<>(filters);
+        Set<String> tags = new HashSet<>(all);
         for (String tag : document.tags()) {
-            if (!Collections.disjoint(tokens(tag), matched)) {
-                tags.add(tagKey(tag));
+            String key = tagKey(tag);
+            if (any.contains(key) || !Collections.disjoint(tokens(tag), matched)) {
+                tags.add(key);
             }
         }
         return new Hit(document.id(), rank.score(), tags);
@@ -202,6 +249,12 @@ public final class RecipeIndex {
             }
         }
         return words;
+    }
+
+    private static Set<String> normalized(Set<String> tags) {
+        Set<String> keys = new TreeSet<>();
+        tags.forEach(tag -> keys.add(tagKey(tag)));
+        return Collections.unmodifiableSet(keys);
     }
 
     static String tagKey(String tag) {

@@ -1,0 +1,11 @@
+{
+  "summary": "Migrate ArrayList to LinkedList and replace getFirst with peekFirst",
+  "tags": [
+    "java",
+    "api-migration",
+    "collections"
+  ],
+  "origin": "example/model-pass-1",
+  "context": "demo/java21/v1",
+  "parent": ""
+}

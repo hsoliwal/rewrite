@@ -192,6 +192,11 @@ public final class RecipeMemory {
             index = new RecipeIndex(documents);
         }
 
+        /** Search a snapshot with mandatory, alternative and excluded tags. */
+        public List<Match> search(RecipeIndex.Query query) throws IOException {
+            return matches(index.search(query));
+        }
+
         /** Return deterministic suggestions, retaining blocked counterexamples. */
         public List<Match> search(String query, Set<String> tags, int limit) throws IOException {
             return matches(index.search(query, tags, limit));
@@ -262,6 +267,10 @@ public final class RecipeMemory {
         }
         var next = new RecipePlan(base.summary(), base.tags(), base.origin(), context, id, base.steps());
         String output = new RewritePass().apply(next, source);
-        return new Result(save(next, source, output, Check.MATCH), output);
+        String child = save(next, source, output, Check.MATCH);
+        if (state(child) == State.BLOCKED) {
+            throw new IllegalStateException("Adaptation already rejected for this input and context");
+        }
+        return new Result(child, output);
     }
 }

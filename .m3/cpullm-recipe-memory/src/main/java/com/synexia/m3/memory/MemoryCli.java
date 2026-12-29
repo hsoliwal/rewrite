@@ -41,6 +41,17 @@ public final class MemoryCli {
                 String id = memory.record(proposal, source, read(args[offset + 2]));
                 yield Map.of("id", id, "state", memory.state(id), "check", memory.get(id).check());
             }
+            case "capture", "capture-bound" -> capture(args);
+            case "residue" -> {
+                count(args, 3);
+                yield new EditCapture(Path.of(args[1])).residue(args[2]);
+            }
+            case "query", "residues" -> {
+                count(args, 3);
+                var query = Ledger.JSON.readValue(read(args[2]), RecipeIndex.Query.class);
+                yield args[0].equals("query") ? memory.catalogue().search(query)
+                        : new EditCapture(Path.of(args[1])).residues(query);
+            }
             case "history" -> {
                 count(args, 3);
                 yield memory.history(args[2]);
@@ -67,6 +78,18 @@ public final class MemoryCli {
             }
             default -> throw new IllegalArgumentException("Unknown operation");
         };
+    }
+
+    private static EditCapture.Result capture(String[] args) throws IOException {
+        boolean bound = args[0].equals("capture-bound");
+        int start = bound ? 4 : 2;
+        count(args, start + 3);
+        var meta = Ledger.JSON.readValue(read(args[start]), RecipePlan.Metadata.class);
+        String source = read(args[start + 1]);
+        if (bound && (!meta.context().equals(args[2]) || !Ledger.digest(source).equals(args[3]))) {
+            throw new IllegalArgumentException("Edit binding mismatch");
+        }
+        return new EditCapture(Path.of(args[1])).capture(meta, source, read(args[start + 2]));
     }
 
     private static String read(String name) throws IOException {

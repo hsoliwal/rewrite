@@ -52,7 +52,7 @@ final class RewritePass {
         return current.printAll();
     }
 
-    private SourceFile parse(String source) {
+    J.CompilationUnit parse(String source) {
         var files = parser.reset().parse(context, source).toList();
         if (error.get() || files.size() != 1 || !(files.getFirst() instanceof J.CompilationUnit unit)
                 || !unit.printAll().equals(source)) {

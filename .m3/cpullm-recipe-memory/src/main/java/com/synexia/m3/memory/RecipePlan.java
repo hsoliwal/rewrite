@@ -24,19 +24,33 @@ public record RecipePlan(String summary, Set<String> tags, String origin, String
 
     /** Validate and freeze the complete plan, independently of declaration order. */
     public RecipePlan {
-        requireText(summary);
-        requireText(origin);
-        requireText(context);
-        if (!parent.isEmpty()) {
-            requireDigest(parent);
+        tags = new Metadata(summary, tags, origin, context, parent).tags();
+        if (steps.isEmpty() || steps.size() > 256) {
+            throw new IllegalArgumentException("Expected 1..256 steps");
         }
-        if (tags.isEmpty() || tags.size() > 64 || steps.isEmpty() || steps.size() > 256) {
-            throw new IllegalArgumentException("Expected 1..64 tags and 1..256 steps");
-        }
-        tags.forEach(RecipePlan::requireText);
-        tags.forEach(RecipeIndex::tagKey);
-        tags = Collections.unmodifiableSet(new TreeSet<>(tags));
         steps = order(steps);
+    }
+
+    /** Intent and provenance shared by structured plans and raw edit capture. */
+    public record Metadata(String summary, Set<String> tags, String origin, String context, String parent) {
+        public Metadata {
+            requireText(summary);
+            requireText(origin);
+            requireText(context);
+            if (!parent.isEmpty()) {
+                requireDigest(parent);
+            }
+            if (tags.isEmpty() || tags.size() > 64) {
+                throw new IllegalArgumentException("Expected 1..64 tags");
+            }
+            tags.forEach(RecipePlan::requireText);
+            tags.forEach(RecipeIndex::tagKey);
+            tags = Collections.unmodifiableSet(new TreeSet<>(tags));
+        }
+
+        RecipePlan bind(List<Step> steps) {
+            return new RecipePlan(summary, tags, origin, context, parent, steps);
+        }
     }
 
     /** Closed set of supported, typed OpenRewrite recipes. */
