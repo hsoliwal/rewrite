@@ -1,0 +1,5 @@
+OR1	cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4	fc1c0e0c7ae8690bf702ade724d2543f81603a03b3956338f76ddef54ad713b9	a4c3ed04a95a3da14a9d235c83d868bed7c0f45cf7f3faa751ee8f50598d2211
+a	org.openrewrite.text.FindAndReplace		find:b2xk,replace:cmVkIGJsdWU
+b	org.openrewrite.text.FindAndReplace	a	find:cmVk,replace:Z3JlZW4
+c	org.openrewrite.text.FindAndReplace	a	find:Ymx1ZQ,replace:Z29sZA
+d	org.openrewrite.text.FindAndReplace	b,c	find:Z3JlZW4gZ29sZA,replace:ZG9uZQ
