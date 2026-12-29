@@ -57,6 +57,13 @@ starts with `analysisStatus=NOT_RUN`, so a failed preflight cannot leave a previ
 analysis status as the current result. The content scope remains ordinary Java and POM files;
 this is not Kotlin, Gradle, or whole-repository coverage.
 
+The current invocation publishes exactly one terminal analysis status. Before
+the selected recipe starts it remains `NOT_RUN`; after a nonzero recipe
+invocation it records `FAIL` while preserving the command's exit status;
+successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
+The completed receipt is staged and renamed only after status is attached.
+This is a single-invocation contract, not a concurrency/locking guarantee.
+
 Generated/build/vendor trees remain excluded. File names containing tab, CR, or LF are refused by
 the generator because this evidence format is deliberately line-oriented and exact.
 

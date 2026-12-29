@@ -127,5 +127,61 @@ class ScanFailure(unittest.TestCase):
         self.assertEqual(self.inventory.read_bytes(), initial)
         self.assertEqual(self.receipt.read_bytes(), first)
 
+    def java_setup(self, reactor=True, exit_code=0):
+        (self.root / "Main.java").write_text("class Main {}")
+        if reactor:
+            (self.root / "pom.xml").write_text("<project/>")
+        wrapper = self.root / "mvnw"
+        wrapper.write_text(f"#!/bin/sh\nprintf '%s\\n' invoked >> \"$M3_TEST_CALLS\"\nexit {exit_code}\n")
+        wrapper.chmod(0o755)
+        calls = Path(self.temp.name) / "maven-calls"
+        self.env["M3_TEST_CALLS"] = str(calls)
+        self.env["SYNEXIA_RECIPE_VERSION"] = "fixture"
+        self.assertEqual(self.invoke("bootstrap.sh").returncode, 0)
+        return calls
+
+    def assert_status(self, value):
+        rows = [line.split("\t", 1)[1] for line in self.receipt.read_text().splitlines()
+                if line.startswith("analysisStatus\t")]
+        self.assertEqual([value], rows)
+
+    def test_missing_recipe_version_has_explicit_not_run(self):
+        calls = self.java_setup()
+        self.env.pop("SYNEXIA_RECIPE_VERSION")
+        result = self.invoke("run.sh")
+        self.assertNotEqual(0, result.returncode)
+        self.assert_status("NOT_RUN")
+        self.assertFalse(calls.exists())
+
+    def test_failed_maven_reactor_has_explicit_fail(self):
+        calls = self.java_setup(exit_code=17)
+        result = self.invoke("run.sh")
+        self.assertEqual(17, result.returncode)
+        self.assert_status("FAIL")
+        self.assertEqual("invoked\n", calls.read_text())
+
+    def test_failed_external_envelope_has_explicit_fail(self):
+        calls = self.java_setup(reactor=False, exit_code=19)
+        result = self.invoke("run.sh")
+        self.assertEqual(19, result.returncode)
+        self.assert_status("FAIL")
+        self.assertEqual("invoked\n", calls.read_text())
+
+    def test_success_then_failed_maven_has_one_current_status(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+        first = self.receipt.read_bytes()
+        self.receipt.chmod(0o640)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assertEqual(first, self.receipt.read_bytes())
+        self.assertEqual(0o640, self.receipt.stat().st_mode & 0o777)
+        # Wrapper is outside the Java/POM content manifest.
+        wrapper = self.root / "mvnw"
+        wrapper.write_text("#!/bin/sh\nexit 23\n")
+        self.assertEqual(23, self.invoke("run.sh").returncode)
+        self.assert_status("FAIL")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

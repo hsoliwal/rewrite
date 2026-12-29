@@ -25,7 +25,31 @@ sorted="$target/source-files.sorted"
 
 # Do not accept a partial traversal: process substitution hides find's exit status.
 scan="$(mktemp "$target/source-scan.XXXXXX")"
-trap 'rm -f -- "$scan"' EXIT
+# Keep the current status explicit until a complete receipt can be published.
+receipt_stage=''
+receipt_ready=0
+analysis_status=NOT_RUN
+finish_receipt() {
+  local rc=$?
+  trap - EXIT
+  rm -f -- "$scan"
+  if [[ -n "$receipt_stage" ]]; then
+    if ((receipt_ready)); then
+      if ((rc != 0)) && [[ "$analysis_status" != NOT_RUN ]]; then
+        analysis_status=FAIL
+      fi
+      if ! printf 'analysisStatus\t%s\n' "$analysis_status" >> "$receipt_stage" ||
+         ! mv -f -- "$receipt_stage" "$receipt"; then
+        rm -f -- "$receipt_stage"
+        fail "M3_RECEIPT_PUBLICATION_FAILED"
+      fi
+    else
+      rm -f -- "$receipt_stage"
+    fi
+  fi
+  exit "$rc"
+}
+trap finish_receipt EXIT
 find "$repo" \
     \( -type d \( -name .git -o -name .gradle -o -name .idea -o -name .mvn -o -name target -o -name build -o -name out -o -name node_modules -o -name generated-sources -o -name generated-test-sources -o -name vendor -o -name site-packages \) -prune \) -o \
     \( -type f \( -name '*.java' -o -name pom.xml \) -print0 \) > "$scan" || fail "M3_SOURCE_SCAN_FAILED"
@@ -81,6 +105,8 @@ else
 fi
 [[ "$mode" == "$expected_mode" ]] || fail "M3_PLAN_MODE_DRIFT expected=$expected_mode actual=$mode"
 
+receipt_stage="$(mktemp "$target/execution-receipt.XXXXXX")"
+chmod --reference="$receipt" "$receipt_stage"
 {
   printf 'kind\tvalue\n'
   printf 'mode\t%s\n' "$mode"
@@ -89,10 +115,11 @@ fi
   printf 'inventoryRoot\t%s\n' "$(awk -F $'\t' '$1=="root" {print $2}' "$inventory")"
   printf 'boundRoot\t%s\n' "$(awk -F $'\t' '$1=="boundRoot" {print $2}' "$inventory")"
   printf 'recipe\t%s\n' "$recipe"
-} > "$receipt"
+} > "$receipt_stage"
+receipt_ready=1
 
 if ((java_files == 0)); then
-  printf 'analysisStatus\tNO_JAVA_SOURCE_ROOTS\n' >> "$receipt"
+  analysis_status=NO_JAVA_SOURCE_ROOTS
   echo "NO_JAVA_SOURCE_ROOTS"
   exit 0
 fi
@@ -100,7 +127,7 @@ fi
 version="${SYNEXIA_RECIPE_VERSION:?set SYNEXIA_RECIPE_VERSION to an installed synexia-openrewrite-recipes version}"
 plugin="${SYNEXIA_REWRITE_PLUGIN_VERSION:-5.23.1}"
 artifact="com.synexia:synexia-openrewrite-recipes:${version}"
-printf 'recipeArtifact\t%s\npluginVersion\t%s\n' "$artifact" "$plugin" >> "$receipt"
+printf 'recipeArtifact\t%s\npluginVersion\t%s\n' "$artifact" "$plugin" >> "$receipt_stage"
 
 if [[ -x "$repo/mvnw" ]]; then
   maven=("$repo/mvnw")
@@ -111,6 +138,7 @@ else
 fi
 
 rewrite() {
+  analysis_status=FAIL
   "${maven[@]}" -B -ntp "$@" \
     "org.openrewrite.maven:rewrite-maven-plugin:${plugin}:dryRunNoFork" \
     "-Drewrite.recipeArtifactCoordinates=${artifact}" \
@@ -128,7 +156,7 @@ if ((${#pom_rel[@]})); then
   for rel in "${pom_rel[@]}"; do
     rewrite -N -f "$repo/$rel"
   done
-  printf 'analysisStatus\tPASS\n' >> "$receipt"
+  analysis_status=PASS
   exit 0
 fi
 
@@ -179,4 +207,4 @@ POM
 for root in "${roots[@]}"; do
   rewrite -f "$pom" "-Dm3.source.root=$repo/$root"
 done
-printf 'analysisStatus\tPASS\n' >> "$receipt"
+analysis_status=PASS
