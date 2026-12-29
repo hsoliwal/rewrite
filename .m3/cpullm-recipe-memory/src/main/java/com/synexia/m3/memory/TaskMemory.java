@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.synexia.m3.memory;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * Bind an explicit host task to its attempts. The digest identifies the intent and
+ * tag constraints, independent of a generated summary. Serialize calls per store.
+ */
+public final class TaskMemory {
+    private final Path tasks;
+    private final RecipeMemory memory;
+    private final EditCapture edits;
+
+    /** Open the request index next to the existing move and residue stores. */
+    public TaskMemory(Path root) {
+        tasks = root.resolve("tasks");
+        memory = new RecipeMemory(root);
+        edits = new EditCapture(root);
+    }
+
+    /** Only MISS asks for an initial proposal. ADAPT requires explicit host selection. */
+    public enum Action { MISS, CANDIDATE, VERIFIED, BLOCKED, RESIDUE, ALREADY_APPLIED, ADAPT }
+
+    /** Exact decisions name a single attempt. ADAPT offers verified parents, never executable results. */
+    public record Decision(Action state, String id, String check, List<RecipeMemory.Match> matches) {
+        public Decision {
+            matches = List.copyOf(matches);
+        }
+    }
+
+    private record Link(String task, String id, boolean residue, String previous) {}
+    private record Attempt(Link link, String input, String output, String context, Action state,
+                           String check, RecipeMemory.Move move) {}
+
+    /** Look up one task, including failed attempts. Text only explains lexical relevance. */
+    public Decision resolve(String task, String context, String input, String text) throws IOException {
+        RecipePlan.requireDigest(input);
+        if (context.isBlank()) {
+            throw new IllegalArgumentException("Context required");
+        }
+        var active = active(task);
+        var parents = new ArrayList<Attempt>();
+        Attempt finished = null;
+        for (Attempt a : active) {
+            if (context.equals(a.context()) && input.equals(a.input())) {
+                List<RecipeMemory.Match> hits = switch (a.state()) {
+                    case CANDIDATE, VERIFIED -> List.of(match(a, text));
+                    default -> List.of();
+                };
+                return new Decision(a.state(), a.link().id(), a.check(), hits);
+            }
+            if (a.state() == Action.VERIFIED) {
+                if (context.equals(a.context()) && input.equals(a.output())) {
+                    finished = a;
+                }
+                parents.add(a);
+            }
+        }
+        if (finished != null) {
+            return new Decision(Action.ALREADY_APPLIED, finished.link().id(), "MATCH", List.of());
+        }
+        if (parents.isEmpty()) {
+            return new Decision(Action.MISS, "", "", List.of());
+        }
+        var matches = parents.stream().map(a -> match(a, text))
+                .sorted(java.util.Comparator.comparingInt(RecipeMemory.Match::score).reversed()
+                        .thenComparing(RecipeMemory.Match::id))
+                .limit(100).toList();
+        return new Decision(Action.ADAPT, "", "", matches);
+    }
+
+    private static RecipeMemory.Match match(Attempt a, String text) {
+        var move = a.move();
+        String id = a.link().id();
+        var index = new RecipeIndex(List.of(RecipeMemory.document(id, move)));
+        List<RecipeIndex.Hit> hits = index.search(text, Set.of(), 1);
+        var hit = hits.isEmpty() ? new RecipeIndex.Hit(id, 0, Set.of()) : hits.getFirst();
+        var candidate = new RecipeMemory.Candidate(move.plan(), move.input(), move.output(), move.check());
+        return new RecipeMemory.Match(id, hit.score(), hit.matchedTags(),
+                RecipeMemory.State.valueOf(a.state().name()), candidate);
+    }
+
+    /**
+     * Explicitly associate an existing move or residue with a task. A correction
+     * names the current failed attempt. A move correcting a blocked move must
+     * also preserve its parent in the plan. Receipts never transfer.
+     */
+    public void bind(String task, String context, String input, String id, boolean residue,
+                     String previous) throws IOException {
+        RecipePlan.requireDigest(task);
+        var link = new Link(task, id, residue, previous);
+        var next = load(link);
+        if (!input.equals(next.input()) || !context.equals(next.context())) {
+            throw new IllegalArgumentException("Attempt binding mismatch");
+        }
+        Decision prior = resolve(task, context, input, "");
+        if (id.equals(prior.id()) && prior.state() != Action.ALREADY_APPLIED) {
+            Path directory = tasks.resolve(task);
+            for (String key : Ledger.ids(directory)) {
+                if (link.equals(Ledger.read(directory, key, Link.class))) {
+                    return;
+                }
+            }
+            throw new IllegalStateException("Stale predecessor");
+        }
+        if (prior.state() == Action.MISS || prior.state() == Action.ADAPT) {
+            if (!previous.isEmpty()) {
+                throw new IllegalArgumentException("Unknown predecessor");
+            }
+        } else {
+            if (!prior.id().equals(previous)
+                    || (prior.state() != Action.BLOCKED && prior.state() != Action.RESIDUE)) {
+                throw new IllegalStateException("Expected the current failed attempt");
+            }
+            if (prior.state() == Action.BLOCKED && !residue && !previous.equals(next.move().plan().parent())) {
+                throw new IllegalArgumentException("Preserve the rejected parent");
+            }
+        }
+        for (String key : Ledger.ids(tasks.resolve(task))) {
+            Link old = Ledger.read(tasks.resolve(task), key, Link.class);
+            if (old.id().equals(id)) {
+                throw new IllegalStateException("Cannot resurrect an earlier attempt");
+            }
+        }
+        Ledger.append(tasks.resolve(task), link);
+    }
+
+    private List<Attempt> active(String task) throws IOException {
+        RecipePlan.requireDigest(task);
+        Path directory = tasks.resolve(task);
+        Map<String, Attempt> all = new TreeMap<>();
+        var replaced = new HashSet<String>();
+        for (String key : Ledger.ids(directory)) {
+            var link = Ledger.read(directory, key, Link.class);
+            if (!task.equals(link.task()) || all.put(link.id(), load(link)) != null
+                    || (!link.previous().isEmpty() && !replaced.add(link.previous()))) {
+                throw new IOException("Inconsistent task history");
+            }
+        }
+        if (!all.keySet().containsAll(replaced)) {
+            throw new IOException("Missing task predecessor");
+        }
+        all.keySet().removeAll(replaced);
+        return List.copyOf(all.values());
+    }
+
+    private Attempt load(Link link) throws IOException {
+        if (link.residue()) {
+            var item = edits.residue(link.id());
+            return new Attempt(link, item.input(), item.output(), item.metadata().context(),
+                    Action.RESIDUE, item.reason().name(), null);
+        }
+        var move = memory.get(link.id());
+        return new Attempt(link, move.input(), move.output(), move.plan().context(),
+                Action.valueOf(memory.state(link.id()).name()), move.check().name(), move);
+    }
+}

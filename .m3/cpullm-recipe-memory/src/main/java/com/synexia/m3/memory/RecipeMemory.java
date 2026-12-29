@@ -77,6 +77,8 @@ public final class RecipeMemory {
     public record Revision(String id, Move move, State state, List<Review> reviews) {}
     /** A candidate source returned in memory for the caller to inspect. */
     public record Result(String id, String output) {}
+    /** Pending source exclusively for independent evaluation. A preview never grants replay. */
+    public record Preview(String id, State state, String output) {}
 
     /** Capture a completed model proposal, including refused attempts, without persisting source. */
     public String record(RecipePlan plan, String source, String expected) throws IOException {
@@ -171,6 +173,15 @@ public final class RecipeMemory {
         return new Catalogue(Map.copyOf(entries));
     }
 
+    static RecipeIndex.Document document(String id, Move move) {
+        RecipePlan plan = move.plan();
+        var text = new StringBuilder(plan.summary());
+        for (RecipePlan.Step step : plan.steps()) {
+            text.append(' ').append(step.recipe()).append(' ').append(step.from()).append(' ').append(step.to());
+        }
+        return new RecipeIndex.Document(id, text.toString(), plan.tags());
+    }
+
     /** An immutable move index. Reviews are consulted afresh on every lookup. */
     public final class Catalogue {
         private final Map<String, Move> entries;
@@ -182,12 +193,7 @@ public final class RecipeMemory {
             var documents = new ArrayList<RecipeIndex.Document>();
             entries.forEach((key, move) -> {
                 byInput.computeIfAbsent(move.input(), ignored -> new HashSet<>()).add(key);
-                RecipePlan plan = move.plan();
-                var text = new StringBuilder(plan.summary());
-                for (RecipePlan.Step step : plan.steps()) {
-                    text.append(' ').append(step.recipe()).append(' ').append(step.from()).append(' ').append(step.to());
-                }
-                documents.add(new RecipeIndex.Document(key, text.toString(), plan.tags()));
+                documents.add(document(key, move));
             });
             index = new RecipeIndex(documents);
         }
@@ -203,7 +209,7 @@ public final class RecipeMemory {
         }
 
         /**
-         * Filter by the input posting, context and evidence before ranking. The empty
+         * Filter by input and context. Fill verified slots first, then pending slots by relevance. The empty
          * string omits a binding for discovery. A result still requires explicit selection.
          */
         public List<Match> lookup(String context, String input, String query, Set<String> tags, int limit)
@@ -212,15 +218,23 @@ public final class RecipeMemory {
                 RecipePlan.requireDigest(input);
             }
             Set<String> pool = input.isEmpty() ? entries.keySet() : byInput.getOrDefault(input, Set.of());
-            var eligible = new HashSet<String>();
+            var verified = new HashSet<String>();
+            var pending = new HashSet<String>();
             for (String id : pool) {
                 Move value = entries.get(id);
-                if ((context.isEmpty() || context.equals(value.plan().context()))
-                        && state(id, value) != State.BLOCKED) {
-                    eligible.add(id);
+                if (context.isEmpty() || context.equals(value.plan().context())) {
+                    switch (state(id, value)) {
+                        case VERIFIED -> verified.add(id);
+                        case CANDIDATE -> pending.add(id);
+                        case BLOCKED -> { /* Remains searchable through discovery. */ }
+                    }
                 }
             }
-            return matches(index.search(query, tags, limit, eligible::contains));
+            var ranked = new ArrayList<>(index.search(query, tags, limit, verified::contains));
+            if (ranked.size() < limit) {
+                ranked.addAll(index.search(query, tags, limit - ranked.size(), pending::contains));
+            }
+            return matches(ranked);
         }
 
         private List<Match> matches(List<RecipeIndex.Hit> hits) throws IOException {
@@ -244,7 +258,19 @@ public final class RecipeMemory {
 
     /** Replay only an exact verified binding. Always recheck the printed result and fixed point. */
     public Result replay(String id, String context, String source) throws IOException {
-        Move move = verified(id);
+        return new Result(id, checkedOutput(verified(id), context, source));
+    }
+
+    /** Reconstruct a pending edit for the reviewer after restart without writing or promoting it. */
+    public Preview preview(String id, String context, String source) throws IOException {
+        Move move = get(id);
+        if (state(id, move) != State.CANDIDATE) {
+            throw new IllegalStateException("Only a pending candidate can be previewed");
+        }
+        return new Preview(id, State.CANDIDATE, checkedOutput(move, context, source));
+    }
+
+    private String checkedOutput(Move move, String context, String source) {
         if (!move.plan().context().equals(context) || !move.input().equals(Ledger.digest(source))) {
             throw new IllegalArgumentException("Source or context drift");
         }
@@ -252,7 +278,7 @@ public final class RecipeMemory {
         if (!Ledger.digest(output).equals(move.output())) {
             throw new IllegalStateException("Output drift");
         }
-        return new Result(id, output);
+        return output;
     }
 
     /**

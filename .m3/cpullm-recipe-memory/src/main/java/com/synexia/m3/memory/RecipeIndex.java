@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 public final class RecipeIndex {
     private static final int EXACT = 1000;
     private static final Pattern WORDS = Pattern.compile("[^\\p{L}\\p{M}\\p{N}]+|(?<=\\p{Ll})(?=\\p{Lu})");
+    private static final Pattern ACRONYM_END = Pattern.compile("\\p{Lu}(?=\\p{Lu}\\p{Ll})");
     private static final Comparator<Rank> BEST = Comparator.comparingInt(Rank::score).reversed()
             .thenComparingInt(Rank::slot);
 
@@ -85,10 +86,10 @@ public final class RecipeIndex {
     }
 
     private void index(int slot, Document document) {
-        Set<String> terms = tokens(document.summary());
+        Set<String> terms = indexedTokens(document.summary());
         for (String tag : document.tags()) {
             byTag.computeIfAbsent(tagKey(tag), key -> new ArrayList<>()).add(slot);
-            terms.addAll(tokens(tag));
+            terms.addAll(indexedTokens(tag));
         }
         for (String term : terms) {
             List<Integer> postings = byToken.computeIfAbsent(term, key -> new ArrayList<>());
@@ -132,7 +133,8 @@ public final class RecipeIndex {
     private List<Hit> search(String query, Set<String> all, Set<String> any, Set<String> exclude,
                              int limit, Predicate<String> eligible) {
         boolean constrained = !all.isEmpty() || !any.isEmpty();
-        if (limit == 0 || (!constrained && query.isBlank())) {
+        String normalized = Normalizer.normalize(query, Normalizer.Form.NFKC);
+        if (limit == 0 || (!constrained && normalized.isBlank())) {
             return List.of();
         }
         Set<Integer> allowed = positiveSlots(all, any);
@@ -140,10 +142,10 @@ public final class RecipeIndex {
             return List.of();
         }
         Set<Integer> vetoed = union(exclude);
-        Set<String> terms = tokens(query);
+        Set<String> terms = tokens(normalized, false);
         Set<String> matched = new HashSet<>();
         Map<Integer, Long> totals = new HashMap<>();
-        if (query.isBlank()) {
+        if (normalized.isBlank()) {
             allowed.removeAll(vetoed);
             allowed.forEach(slot -> totals.put(slot, (long) EXACT));
         }
@@ -202,7 +204,7 @@ public final class RecipeIndex {
         Set<String> tags = new HashSet<>(all);
         for (String tag : document.tags()) {
             String key = tagKey(tag);
-            if (any.contains(key) || !Collections.disjoint(tokens(tag), matched)) {
+            if (any.contains(key) || !Collections.disjoint(indexedTokens(tag), matched)) {
                 tags.add(key);
             }
         }
@@ -241,11 +243,24 @@ public final class RecipeIndex {
         return grams;
     }
 
-    private static Set<String> tokens(String text) {
+    private static Set<String> indexedTokens(String text) {
+        return tokens(Normalizer.normalize(text, Normalizer.Form.NFKC), true);
+    }
+
+    /** Keep URLParser as one term. Index URL and Parser as aliases without adding query votes. */
+    private static Set<String> tokens(String normalized, boolean aliases) {
         Set<String> words = new HashSet<>();
-        for (String word : WORDS.split(Normalizer.normalize(text, Normalizer.Form.NFKC))) {
-            if (!word.isEmpty()) {
-                words.add(word.toLowerCase(Locale.ROOT));
+        for (String word : WORDS.split(normalized)) {
+            if (word.isEmpty()) {
+                continue;
+            }
+            words.add(word.toLowerCase(Locale.ROOT));
+            if (aliases) {
+                var boundary = ACRONYM_END.matcher(word);
+                if (boundary.find()) {
+                    words.add(word.substring(0, boundary.end()).toLowerCase(Locale.ROOT));
+                    words.add(word.substring(boundary.end()).toLowerCase(Locale.ROOT));
+                }
             }
         }
         return words;

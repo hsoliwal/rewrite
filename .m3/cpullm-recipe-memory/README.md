@@ -15,14 +15,70 @@ binds that proposal to both file digests. The caller owns the context fingerprin
 recompute it before reuse. The engine uses the JDK and its own parser classpath.
 It never loads a recipe name as a class or writes to a source path.
 
-1. Search by intent and hard tag filters. Keep the score and gate state separate.
+1. Resolve the task key. Use text and hard tag filters for discovery. Keep score and review state separate.
 2. For a verified hit with identical context and bytes, replay and check the result.
-3. On a miss, capture the edited file or refine an earlier plan. The
+3. On a miss, inspect suggestions, capture an edit or refine an earlier plan. The
    recorder checks the OpenRewrite result against the proposed output and runs
    the entire graph again. A no-op step, a changed second pass or a different
    result prevents verification.
 4. Record independent gate outcomes against the exact ID. A failure blocks that
    revision. Link corrections through the parent ID. A child starts with no proof.
+
+## Walk through a task
+
+A queue repair can match the words of the opposite change perfectly.
+For example, the query `java.util.LinkedList peekFirst to getFirst` gives
+the forward repair 1000/1000. The tokens contain both method names. Search
+offers plans to inspect. Only the host knows which direction the user wants.
+
+Use an opaque lowercase SHA-256 key for a stable, directional task and its
+constraints. Reuse it when the wording changes but the intent stays the same.
+Change it for a different behavior. Keep source and context as independent
+bindings. The task journal stores a key, an attempt ID, its kind and its
+predecessor. No request text or source is added to the journal.
+
+| Current observation | Task decision | Next action |
+| --- | --- | --- |
+| No linked attempt for the request or verified parent | `MISS` | Inspect related catalogue hits or ask for an edit |
+| Matching input awaiting checks | `CANDIDATE` | Reconstruct a preview and review it |
+| Matching input with complete evidence | `VERIFIED` | Replay the explicit ID |
+| File equals the verified output in the same context | `ALREADY_APPLIED` | Leave it alone |
+| Same task with another source or context and a verified parent | `ADAPT` | Inspect the offered parents and select one explicitly |
+| Rejected operation or failing review | `BLOCKED` | Inspect the failure before submitting a correction |
+| No supported graph | `RESIDUE` | Retain the reason and decide how to handle the edit |
+
+The exact input decision takes precedence over adaptation. A failed child
+stays blocked even when the parent is verified. If a verified output is
+subsequently rejected, it loses its completion status. For a changed file
+the host may decline adaptation, capture a different edit and bind it instead.
+Use `task-bind` to migrate selected older moves. A fuzzy hit alone never
+creates a link. Older objects keep their IDs and review history.
+
+After defining `memory` in the queue example below, this separate store
+exercises a restart with no shared search words. Each invocation starts a JVM.
+The example uses a fixed task identifier and a digest of the exact input.
+
+```sh
+store=$(mktemp -d)
+task=$(printf %s 'queue-empty-read-returns-null/v1' | sha256sum | cut -d' ' -f1)
+src=$(sha256sum examples/before.txt | cut -d' ' -f1)
+dst=$(sha256sum examples/after.txt | cut -d' ' -f1)
+ctx=demo/java21/v1
+memory task-lookup "$store" "$task" "$ctx" "$src" "empty queue bug"
+memory task-capture "$store" "$task" "$ctx" "$src" examples/metadata.json examples/before.txt examples/after.txt
+memory task-lookup "$store" "$task" "$ctx" "$src" "empty queue bug"
+python3 examples/verify.py "$store"
+id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$store/example-review.json")
+memory preview "$store" "$id" "$ctx" examples/before.txt
+memory review "$store" "$store/example-review.json"
+memory replay "$store" "$id" "$ctx" examples/before.txt
+memory task-lookup "$store" "$task" "$ctx" "$dst" "empty queue bug"
+```
+
+A preview recomputes the candidate output and checks its digest and second
+pass. It never changes review state. The fixture-specific oracle above
+uses its own expected bytes. A real runner can use the preview to recover
+the pending edit after a restart and must supply independent evidence.
 
 ## Capture an edit without a hand-written plan
 
@@ -124,10 +180,18 @@ query term contributes its highest matching token score. Exact matches earn
 also contribute, capped at 999 for different words. Missing terms contribute
 zero. The mean is ranked descending, then by ascending ID. Matching tags
 describe the filters and token overlaps. Blank text with tags is a filter-only
-query. CLI results are limited to 100.
+query. NFKC normalization also applies to blank input. Acronym boundaries
+make `URLParser` searchable as `URL` and `Parser` as well as `urlparser`.
+CLI results are limited to 100. Discovery remains ordered by similarity.
+The older bound `lookup` fills verified slots before pending ones, preserving
+lexical order within each group. A task match can score zero.
 
 | Command and arguments | Behavior |
 | --- | --- |
+| `task-lookup` with task key, context, input digest and query text | Resolve the current state. Only the task key and exact bindings identify the request |
+| `task-capture` or `task-record` with task key, context, input digest, metadata or plan, original and expected paths | Submit the first attempt on a miss and retain its outcome |
+| `task-bind` with task key, context, input digest, ID, kind and predecessor | Bind a selected MOVE or RESIDUE. Pass an empty predecessor for an initial selection. Corrections name the previous failed ID. A move correcting a blocked move must name it as its plan parent |
+| `preview` with ID, context and original path | Reconstruct a pending candidate for review |
 | `capture` with metadata, original and edited file paths | Infer a typed graph and check its replay against the edit |
 | `capture-bound` with context, input SHA-256 and the three capture paths | Require both original bindings and reject drift before recording |
 | `query` with a [query file](examples/query.json) | Filter by all mandatory tags, at least one alternative if present and no excluded tags, then rank the text. Set the limit from 1 to 100 |
@@ -153,7 +217,10 @@ declaration has no ID. The CLI caps individual input files at 8 MiB.
 Use a trusted local runner, one writer and a filesystem supporting hard links.
 Content-addressed files deduplicate identical bytes and detect changed objects.
 They cannot establish who wrote the report or prevent deletion. Restrict
-ledger access and keep the evidence artifact in your own build system. The
+ledger access and keep the evidence artifact in your own build system.
+The attempt object and its task link are separate appends. If the host stops
+between them, reconcile the object by ID with `task-bind` before retrying.
+Guard the final source write in the host with a fresh preimage check. The
 host must serialize reviews, recording and replay. The module does not sign
 reports, fetch proofs, run arbitrary build commands or authorize a merge.
 

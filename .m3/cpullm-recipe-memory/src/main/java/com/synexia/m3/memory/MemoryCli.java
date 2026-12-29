@@ -29,6 +29,20 @@ public final class MemoryCli {
         }
         RecipeMemory memory = new RecipeMemory(Path.of(args[1]));
         return switch (args[0]) {
+            case "task-lookup" -> {
+                count(args, 6);
+                yield new TaskMemory(Path.of(args[1])).resolve(args[2], args[3], args[4], args[5]);
+            }
+            case "task-bind" -> {
+                count(args, 8);
+                if (!Set.of("MOVE", "RESIDUE").contains(args[6])) {
+                    throw new IllegalArgumentException("Unknown attempt kind");
+                }
+                new TaskMemory(Path.of(args[1])).bind(args[2], args[3], args[4], args[5],
+                        args[6].equals("RESIDUE"), args[7]);
+                yield Map.of("id", args[5]);
+            }
+            case "task-record", "task-capture" -> submit(args, memory);
             case "record", "record-bound" -> {
                 int offset = args[0].equals("record") ? 2 : 4;
                 count(args, offset + 3);
@@ -70,6 +84,10 @@ public final class MemoryCli {
                 yield memory.catalogue().lookup(args[2], args[3], args[4],
                         Set.copyOf(Arrays.asList(args).subList(5, args.length)), 100);
             }
+            case "preview" -> {
+                count(args, 5);
+                yield memory.preview(args[2], args[3], read(args[4]));
+            }
             case "replay", "adapt" -> {
                 count(args, 5);
                 String source = read(args[4]);
@@ -78,6 +96,35 @@ public final class MemoryCli {
             }
             default -> throw new IllegalArgumentException("Unknown operation");
         };
+    }
+
+    private static EditCapture.Result submit(String[] args, RecipeMemory memory) throws IOException {
+        count(args, 8);
+        var tasks = new TaskMemory(Path.of(args[1]));
+        if (tasks.resolve(args[2], args[3], args[4], "").state() != TaskMemory.Action.MISS) {
+            throw new IllegalStateException("Task already has a decision");
+        }
+        String source = read(args[6]);
+        if (!args[4].equals(Ledger.digest(source))) {
+            throw new IllegalArgumentException("Source drift");
+        }
+        EditCapture.Result result;
+        if (args[0].equals("task-capture")) {
+            var meta = Ledger.JSON.readValue(read(args[5]), RecipePlan.Metadata.class);
+            if (!args[3].equals(meta.context())) {
+                throw new IllegalArgumentException("Context drift");
+            }
+            result = new EditCapture(Path.of(args[1])).capture(meta, source, read(args[7]));
+        } else {
+            var plan = Ledger.JSON.readValue(read(args[5]), RecipePlan.class);
+            if (!args[3].equals(plan.context())) {
+                throw new IllegalArgumentException("Context drift");
+            }
+            String id = memory.record(plan, source, read(args[7]));
+            result = new EditCapture.Result(id, memory.state(id).name(), memory.get(id).check().name());
+        }
+        tasks.bind(args[2], args[3], args[4], result.id(), result.state().equals("RESIDUE"), "");
+        return result;
     }
 
     private static EditCapture.Result capture(String[] args) throws IOException {

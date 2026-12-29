@@ -21,6 +21,32 @@ class RecipeIndexTest {
     private final RecipeIndex index = new RecipeIndex(List.of(OTHER, CHANGE));
 
     @Test
+    void searchableAcronymsKeepTheOriginalTokenAndExplainTagOverlaps() {
+        var variants = new RecipeIndex(List.of(
+                new Document("a", "URLParser", Set.of("XMLReader")),
+                new Document("b", "unrelated", Set.of("ＵＲＬParser"))));
+        List<Hit> expected = List.of(new Hit("a", 1000, Set.of()),
+                new Hit("b", 1000, Set.of("urlparser")));
+        assertEquals(expected, variants.search("url", Set.of(), 2));
+        assertEquals(expected, variants.search("parser", Set.of(), 2));
+        assertEquals(expected, variants.search("urlparser", Set.of(), 2));
+        assertEquals(expected, variants.search("URLParser", Set.of(), 2));
+        assertEquals(List.of(new Hit("a", 1000, Set.of("xmlreader"))),
+                variants.search("xml reader", Set.of(), 2));
+        assertTrue(variants.search("", Set.of("url"), 2).isEmpty());
+    }
+
+    @Test
+    void normalizedSpacesAllowTagOnlyQueriesButNeverUnfilteredEnumeration() {
+        String spaces = "\u00a0\u2007\u202f";
+        assertEquals(index.search("", Set.of("java"), 2), index.search(spaces, Set.of("java"), 2));
+        var query = new Query(spaces, Set.of(), Set.of("java"), Set.of("migration"), 2);
+        assertEquals(List.of(new Hit("b", 1000, Set.of("java"))), index.search(query));
+        assertTrue(index.search(spaces, Set.of(), 2).isEmpty());
+        assertTrue(index.search(spaces + "!", Set.of("java"), 2).isEmpty());
+    }
+
+    @Test
     void tagOnlyUnionExplainsEachMatchAndHonorsWholeTagVetoes() {
         Set<String> any = Set.of("Scope:Method", " migration ", "scope:class", "absent");
         var a = new Hit("a", 1000, Set.of("scope:method", "migration"));
