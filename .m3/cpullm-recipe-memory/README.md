@@ -1,0 +1,164 @@
+# CpuLLM recipe memory
+
+A client hands the recorder a Java before/after pair and a structured plan.
+It can ask for similar plans before spending another model call. A suggestion
+is useful even when its old proof cannot travel to the next file.
+
+## Contract
+
+The unit of work is one UTF-8 Java compilation unit. The proposal identifies
+its source, task, revision parent, environment and dependency graph. A move ID
+binds that proposal to both file digests. The caller owns the context fingerprint
+(build, toolchain, classpath, module, policy and target identity) and must
+recompute it before reuse. The engine uses the JDK and its own parser classpath.
+It never loads a recipe name as a class or writes to a source path.
+
+1. Search by intent and hard tag filters. Keep the score and gate state separate.
+2. For a verified hit with identical context and bytes, replay and check the result.
+3. On a miss, supply a new structured proposal or refine an earlier plan. The
+   recorder checks the OpenRewrite result against the proposed output and runs
+   the entire graph again. A no-op step, a changed second pass or a different
+   result prevents verification.
+4. Record independent gate outcomes against the exact ID. A failure blocks that
+   revision. Link corrections through the parent ID. A child starts with no proof.
+
+## Try the queue repair
+
+The fixture deliberately repairs a bug. An empty queue used to throw. The
+requested behavior is to return null. The plan changes the type first, then
+matches a method on the new type. The input JSON lists these nodes in reverse
+order. The parser must preserve the matching comment and string literal.
+
+From this directory, use a JDK 21, Maven 3.9 and Python 3.10 or later. Python
+is only needed here for the example oracle and for reading a JSON response.
+The module runs independently of the fork's Gradle build. The following
+commands assume a POSIX shell and cached Maven dependencies.
+
+```sh
+set -eu
+mvn -o -fae test org.apache.maven.plugins:maven-dependency-plugin:3.7.1:build-classpath \
+    -Dmdep.outputFile=target/deps
+memory() {
+    java -XX:-UsePerfData -cp "target/classes:$(cat target/deps)" \
+        com.synexia.m3.memory.MemoryCli "$@"
+}
+store=$(mktemp -d)
+memory record "$store" examples/proposal.json examples/before.txt examples/after.txt
+memory search "$store" "migraiton" java collections
+python3 examples/verify.py "$store"
+memory review "$store" "$store/example-review.json"
+id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$store/example-review.json")
+memory replay "$store" "$id" demo/java21/v1 examples/before.txt
+sed 's/Example/Another/g' examples/before.txt > "$store/another.txt"
+memory adapt "$store" "$id" demo/java21/v2 "$store/another.txt"
+memory search "$store" "" java collections
+```
+
+The misspelled query scores 700 out of 1000. The first status is
+`CANDIDATE`. The example oracle recognizes only the pinned fixture move,
+compiles both files with warnings as errors, reproduces the exception, and
+checks the repaired behavior and the unchanged literal. After review the
+original is `VERIFIED`. The other file receives a separate `CANDIDATE`.
+Use `memory history "$store" CHILD_ID` to read both revisions and their reviews.
+
+## What to store
+
+Follow [the proposal](examples/proposal.json). Use compact, non-sensitive
+descriptions and provenance IDs. Treat prompts, source files and secrets as
+private. Only the plan, metadata, checks and hashes go into the ledger.
+Recipe options such as class names remain visible. Keep the directory private.
+
+| Field | Meaning |
+| --- | --- |
+| summary, tags | Searchable intent and 1 to 64 whole tags |
+| origin | Stable task, model invocation or source receipt reference |
+| context | Caller-supplied fingerprint of everything required for safe reuse |
+| parent | Empty for a first attempt, otherwise the full ID being refined |
+| steps | 1 to 256 unique occurrences with local IDs and required predecessor IDs |
+| CHANGE_TYPE | Fully qualified old and new type names, ignoring definitions |
+| CHANGE_METHOD_NAME | OpenRewrite method pattern and new name, ignoring definitions and overrides |
+
+All steps run serially on the same compilation unit. A priority queue orders
+ready nodes by ID. Cycles, duplicate IDs and missing predecessors fail before
+execution. The next step sees reparsed Java. Only the two listed OpenRewrite
+operations can execute. Arbitrary diffs, unsupported operations, project-wide
+edits and other languages need separate work. Capture the structured proposal
+alongside the model answer. This module does not infer a general rule from a diff.
+
+## Query and refine
+
+For repeated queries, keep a `RecipeMemory.Catalogue` in the host process.
+It indexes a snapshot of immutable moves, with fresh review reads. Rebuild
+after adding moves. The CLI rebuilds on each invocation. Tag postings are
+intersected using Unicode NFKC normalization, trimming and locale-neutral
+lowercase. Text includes summaries, tags, operations and options. A distinct
+query term contributes its highest matching token score. Exact matches earn
+1000. For 4 to 64 code points, padded bigram Dice scores of at least 0.5
+also contribute, capped at 999 for different words. Missing terms contribute
+zero. The mean is ranked descending, then by ascending ID. Matching tags
+describe the filters and token overlaps. Blank text with tags is a filter-only
+query. CLI results are limited to 100.
+
+| Command and arguments | Behavior |
+| --- | --- |
+| `search` with query and optional tags | Includes failed counterexamples |
+| `lookup` with context, input SHA-256, query and optional tags | Applies bindings and removes blocked entries before the result limit. Empty context or digest omits that filter |
+| `record` with proposal, original and expected file paths | Retains a matching, refused or mismatched proposal under its content ID |
+| `record-bound` with context, input SHA-256 and the three record paths | Also rejects drift between generation and capture |
+| `review` with report path | Appends a trusted runner observation for one revision |
+| `history` with ID | Walks from the selected revision back to its root |
+| `replay` with ID, context and original path | Requires verified state, exact bindings, expected result and a stable second pass |
+| `adapt` with ID, context and new original path | Runs an explicitly selected verified plan. A different input or context starts a child with independent gates |
+
+The command precedes the store in every invocation. Responses are JSON on
+standard output. A refused request returns exit code 2. A recorded failed
+proposal returns an ID with `BLOCKED` and a reason. Review the reason before
+refining. Keep the old ID as the new plan's parent, adjust the specific
+options or edges, and supply a fresh expected result. A rejected graph
+declaration has no ID. The CLI caps individual input files at 8 MiB.
+
+## Verification boundary
+
+Use a trusted local runner, one writer and a filesystem supporting hard links.
+Content-addressed files deduplicate identical bytes and detect changed objects.
+They cannot establish who wrote the report or prevent deletion. Restrict
+ledger access and keep the evidence artifact in your own build system. The
+host must serialize reviews, recording and replay. The module does not sign
+reports, fetch proofs, run arbitrary build commands or authorize a merge.
+
+A review contains the exact move ID, the evidence artifact's SHA-256 under
+`evidence`, and `diff`, `lint`, `compile`, `test`, `runtime` results. Each
+is `PASS`, `FAIL` or `NOT_RUN`. One complete all-pass review is required.
+A failure vetoes that ID even after later passes. Incomplete reports cannot
+be assembled into a pass. A local refusal or mismatch also blocks the ID.
+An exact replay rechecks the source, final output and fixed point. No search
+score or repeated observation overrides these gates.
+
+## Optional descriptor exchange
+
+[The public discovery index in PR 34](https://github.com/hsoliwal/rewrite/pull/34)
+indexes recipe descriptors by category and tag. The optional adapter in
+`src/it` exports the executable plan as a descriptor root and ordered children.
+The root's invocation digest is the full move ID. Use it to retrieve the
+original plan and reviews. Only the original plan carries the dependency
+edges. Treat a restored descriptor as a discovery hint.
+
+To run the additional compatibility check after the example, supply the
+reviewed source from commit `b40b0dcb5c810c36b4d9e6cf74242750b4184786`.
+The adapter is outside the Maven source roots so the build is independent of
+the draft. This check compiles the pinned index against this sidecar's SDK.
+It exercises the two-step example, union, snapshot restore and fuzzy recall.
+
+```sh
+index=target/M3RecipeDiscoveryIndex.java
+git show b40b0dcb5c810c36b4d9e6cf74242750b4184786:.m3/openrewrite-recipes/src/main/java/com/synexia/m3/bootstrap/M3RecipeDiscoveryIndex.java > "$index"
+test "$(git hash-object "$index")" = c58113310deaa55deb2f9f9e9c3059a8c5415187
+cp="target/classes:$(cat target/deps)"
+mkdir -p target/it
+javac --release 21 -proc:none -Xlint:all -Werror -cp "$cp" -d target/it \
+    "$index" src/it/java/com/synexia/m3/memory/DescriptorExchange.java
+jar=$(tr ':' '\n' < target/deps | grep '/rewrite-java/8.90.4/rewrite-java-8.90.4.jar$')
+rev=$(unzip -p "$jar" META-INF/MANIFEST.MF | awk '/^Full-Change:/ {print $2}' | tr -d '\r')
+java -cp "target/it:$cp" com.synexia.m3.memory.DescriptorExchange "$store" "$id" \
+    "$rev" "$(sha256sum "$jar" | cut -d' ' -f1)" "$(sha256sum examples/verify.py | cut -d' ' -f1)"
+```

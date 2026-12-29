@@ -19,3 +19,8 @@ The retained-mirror source revision is the frozen custody origin. Separate curre
 The binding's original-packet verification covers only its listed packets. The [current recipe census](https://github.com/hsoliwal/com.synexia/blob/215546d1ca0e724eb2c8e2e8ef6b4adce724733a/synexia-openrewrite-recipes/recipe-crates/public-fork-home-20261018/evidence/CURRENT_RECIPE_CENSUS.json) (SHA-256 `cfa9edb42a99cb2e54a988b28de7078a3233fdc667c5e4d8f979675e0f767ee0`) records the separate admission, application and gate evidence for current packets. Canonical kernel checks do not establish SDK or product runtime qualification: the canonical SDK attempt was blocked before compilation with zero tests. The binding-only application does not run native product qualification; gate attempts for separate product packet applications are recorded in the current census.
 
 The sealed binding and execution-receipt packets under `.m3/recipe-source-custody-20261018/` are pinned proof mirrors. They grant no competing recipe ownership or product promotion authority.
+
+[CpuLLM recipe memory](cpullm-recipe-memory/README.md) lets you find a previous
+change by intent and tags, then replay an ordered graph of `ChangeType` and
+`ChangeMethodName` steps. Each revision keeps its own verification evidence.
+Search and replay leave your source files untouched.
