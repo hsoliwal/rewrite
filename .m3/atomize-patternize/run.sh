@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve the documented relative command in this checkout, even with CDPATH.
+here="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 target="$repo/.m3/target/atomize-patternize"
 inventory="$here/inventory.tsv"
@@ -15,9 +16,13 @@ fail() {
   exit "${2:-4}"
 }
 
+# Acquire before any shared writer, including initialization of the receipt.
+source "$here/attempt-lock.sh"
+acquire_attempt_lock "$here"
 mkdir -p "$target"
-# The receipt describes this invocation, never a previous successful run.
-printf 'kind\tvalue\nanalysisStatus\tNOT_RUN\n' > "$receipt"
+# The receipt describes this admitted invocation, never a previous successful run.
+source "$here/receipt-state.sh"
+reset_analysis_receipt "$receipt"
 [[ -f "$inventory" && ! -L "$inventory" ]] || fail "M3_PLAN_INVENTORY_REQUIRED"
 body="$target/source-files.body"
 sorted="$target/source-files.sorted"
@@ -26,29 +31,43 @@ sorted="$target/source-files.sorted"
 scan="$(mktemp "$target/source-scan.XXXXXX")"
 # Keep the current status explicit until a complete receipt can be published.
 postflight=''
-receipt_stage=''
+receipt_rows=()
+receipt_mode=''
+envelope_stage=''
 inventory_snapshot=''
 receipt_ready=0
 analysis_status=NOT_RUN
+# WHAT: Publish exactly one complete result from the current run.
+# HOW: Keep the verified rows in the owning shell until every wrapper returns.
+# WHY: Build cleanup may remove temporary files before a status is appended.
+# IN: Validated TSV rows, original permissions and the final analysis status.
+# OUT: Atomic receipt replacement, or an explicit failure before success.
+# EFFECTS: One same-directory temporary file and a single rename.
+# COST: At most nine retained rows and a terminal status, independent of roots.
+# EXAMPLE: A failed wrapper still records the bound root and its FAIL status.
+publish_receipt() {
+  local stage
+  stage="$(mktemp "$target/execution-receipt.XXXXXX")" || fail "M3_RECEIPT_PUBLICATION_FAILED"
+  if ! printf '%s\n' "${receipt_rows[@]}" $'analysisStatus\t'"$analysis_status" > "$stage" ||
+     ! chmod "$receipt_mode" "$stage" ||
+     ! mv -fT -- "$stage" "$receipt"; then
+    rm -f -- "$stage"
+    fail "M3_RECEIPT_PUBLICATION_FAILED"
+  fi
+}
+
 finish_receipt() {
   local rc=$?
   trap - EXIT
   rm -f -- "$scan" "$body" "$sorted"
+  if [[ -n "$envelope_stage" ]]; then rm -f -- "$envelope_stage"; fi
   if [[ -n "$postflight" ]]; then rm -f -- "$postflight"; fi
   if [[ -n "$inventory_snapshot" ]]; then rm -f -- "$inventory_snapshot"; fi
-  if [[ -n "$receipt_stage" ]]; then
-    if ((receipt_ready)); then
-      if ((rc != 0)) && [[ "$analysis_status" != NOT_RUN ]]; then
-        analysis_status=FAIL
-      fi
-      if ! printf 'analysisStatus\t%s\n' "$analysis_status" >> "$receipt_stage" ||
-         ! mv -f -- "$receipt_stage" "$receipt"; then
-        rm -f -- "$receipt_stage"
-        fail "M3_RECEIPT_PUBLICATION_FAILED"
-      fi
-    else
-      rm -f -- "$receipt_stage"
+  if ((receipt_ready)); then
+    if ((rc != 0)) && [[ "$analysis_status" != NOT_RUN ]]; then
+      analysis_status=FAIL
     fi
+    publish_receipt
   fi
   exit "$rc"
 }
@@ -190,17 +209,17 @@ bound_root="$(
 [[ "$bound_root" == "$(awk -F $'\t' '$1=="boundRoot" {print $2}' "$inventory")" ]] ||
   fail "M3_BOUND_ROOT_DRIFT"
 
-receipt_stage="$(mktemp "$target/execution-receipt.XXXXXX")"
-chmod --reference="$receipt" "$receipt_stage"
-{
-  printf 'kind\tvalue\n'
-  printf 'mode\t%s\n' "$mode"
-  printf 'contentRoot\t%s\n' "$content_root"
-  printf 'contentFiles\t%s\n' "$content_files"
-  printf 'inventoryRoot\t%s\n' "$plan_root"
-  printf 'boundRoot\t%s\n' "$bound_root"
-  printf 'recipe\t%s\n' "$recipe"
-} > "$receipt_stage"
+require_receipt_field recipe "$recipe"
+receipt_mode="$(stat -c '%a' -- "$receipt")" || fail "M3_RECEIPT_PUBLICATION_FAILED"
+receipt_rows=(
+  $'kind\tvalue'
+  $'mode\t'"$mode"
+  $'contentRoot\t'"$content_root"
+  $'contentFiles\t'"$content_files"
+  $'inventoryRoot\t'"$plan_root"
+  $'boundRoot\t'"$bound_root"
+  $'recipe\t'"$recipe"
+)
 receipt_ready=1
 
 if ((java_files == 0)); then
@@ -212,7 +231,9 @@ fi
 version="${SYNEXIA_RECIPE_VERSION:?set SYNEXIA_RECIPE_VERSION to an installed synexia-openrewrite-recipes version}"
 plugin="${SYNEXIA_REWRITE_PLUGIN_VERSION:-5.23.1}"
 artifact="com.synexia:synexia-openrewrite-recipes:${version}"
-printf 'recipeArtifact\t%s\npluginVersion\t%s\n' "$artifact" "$plugin" >> "$receipt_stage"
+require_receipt_field recipeArtifact "$artifact"
+require_receipt_field pluginVersion "$plugin"
+receipt_rows+=($'recipeArtifact\t'"$artifact" $'pluginVersion\t'"$plugin")
 
 if [[ -x "$repo/mvnw" ]]; then
   maven=("$repo/mvnw")
@@ -272,8 +293,25 @@ if ((${#roots[@]} > 4096)); then
   fail "REPOSITORY_SOURCE_ROOT_LIMIT" 3
 fi
 
+# WHAT: Bind each external Maven invocation to the generated input.
+# HOW: Compare the ordinary POM bytes with the in-memory template digest.
+# WHY: The Java/POM scan deliberately prunes the generated target tree.
+# IN: External POM path and expected SHA-256 from the staged template.
+# OUT: Success or M3_ENVELOPE_POM_DRIFT before another root can run.
+# EFFECTS: Read one small file without changing inventory or receipt fields.
+# COST: One hash per check, independent of repository size.
+# EXAMPLE: Check immediately before and after a successful wrapper invocation.
+require_envelope_pom() {
+  local observed
+  [[ -f "$pom" && ! -L "$pom" ]] || fail "M3_ENVELOPE_POM_DRIFT"
+  observed="$(sha256sum < "$pom" | awk '{print $1}')" || fail "M3_ENVELOPE_POM_DRIFT"
+  [[ "$observed" == "$envelope_digest" ]] || fail "M3_ENVELOPE_POM_DRIFT"
+}
+
 pom="$target/pom.xml"
-cat > "$pom" <<'POM'
+[[ ! -L "$pom" && ( ! -e "$pom" || -f "$pom" ) ]] || fail "M3_ENVELOPE_POM_NOT_ORDINARY"
+envelope_stage="$(mktemp "$target/envelope-stage.XXXXXX")"
+envelope_digest="$(tee "$envelope_stage" <<'POM' | sha256sum | awk '{print $1}'
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -289,8 +327,19 @@ cat > "$pom" <<'POM'
   </build>
 </project>
 POM
+)"
+if [[ -f "$pom" ]]; then
+  chmod --reference="$pom" "$envelope_stage"
+else
+  mask="$(umask)"
+  chmod "$(printf '%03o' "$((0666 & ~8#$mask))")" "$envelope_stage"
+fi
+mv -fT -- "$envelope_stage" "$pom"
+envelope_stage=''
 
 for root in "${roots[@]}"; do
+  require_envelope_pom
   rewrite -f "$pom" "-Dm3.source.root=$repo/$root"
+  require_envelope_pom
 done
 finish_analysis

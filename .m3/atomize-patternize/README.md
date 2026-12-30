@@ -20,7 +20,7 @@ export SYNEXIA_ATOM_PATTERN_RECIPE=com.synexia.m3.EveryModuleAtomPatternApplicat
 
 ## Bootstrap an unbound repository
 
-A rollout branch may intentionally contain only the shared runner/readme/bootstrap scripts and no
+A rollout branch may intentionally contain only the shared runner/readme/bootstrap/attempt-lock/receipt-state scripts and no
 `inventory.tsv` yet. Bind that repository's current ordinary Java/POM bytes first:
 
 ```sh
@@ -37,6 +37,22 @@ SYNEXIA_REBIND_INVENTORY=1 bash .m3/atomize-patternize/bootstrap.sh
 ```
 
 A normal run still fails closed when source/POM bytes drift from the bound inventory.
+
+An admitted bootstrap (including an identical rebind or a failed traversal after
+admission) invalidates any existing current receipt with exactly one
+`analysisStatus=NOT_RUN` before touching the shared manifest. It does not claim
+analysis evidence for the new binding. First bootstrap without a prior receipt
+does not create one. An unadmitted bootstrap (inventory already exists without
+rebind permission, lock contention or lock failure) leaves the receipt untouched.
+An unsuccessful scan leaves the previous inventory in place; rerun explicitly.
+
+Bootstrap publishes one ordinary inventory file. A pre-existing directory or
+symbolic link is refused before admission, including on explicit rebind.
+A unique stage beside the inventory is renamed onto the file itself. A failed
+rename reports `M3_INVENTORY_PUBLICATION_FAILED` and leaves the previous
+binding intact. A rebind that failed after admission still invalidates the
+current analysis receipt. As with the receipt, the lock coordinates only
+cooperating callers. The obsolete fixed target staging path is untouched.
 
 ## Content-bound execution
 
@@ -61,8 +77,42 @@ The current invocation publishes exactly one terminal analysis status. Before
 the selected recipe starts it remains `NOT_RUN`; after a nonzero recipe
 invocation it records `FAIL` while preserving the command's exit status;
 successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
-The completed receipt is staged and renamed only after status is attached.
-This is a single-invocation contract, not a concurrency/locking guarantee.
+The reset and completed receipt are staged and renamed in the same directory.
+The runner retains the verified TSV rows and initial mode in the shell
+until the final publication step. Build cleanup of intermediate files
+cannot leave a status-only result or append a second status to that result.
+Capturing the mode uses GNU `stat -c`. Writers outside the cooperative
+lock can still change the published artifacts. A complete receipt describes
+the invocation and does not independently certify recipe behavior.
+
+Reset preserves ordinary permission bits (or the initial umask), refuses a
+symbolic link or nonordinary receipt with `M3_RECEIPT_NOT_ORDINARY` and refuses
+a failed reset with `M3_RECEIPT_RESET_FAILED` before other shared writes. A failed
+final rename, including a directory at the receipt path, is
+`M3_RECEIPT_PUBLICATION_FAILED`, not success. A failed reset cannot certify any
+old receipt: the nonzero invocation exit is authoritative.
+
+The free-form recipe, recipe artifact and plugin version values must each fit
+one TSV field, with no tab, CR or LF. A violation emits
+`M3_RECEIPT_FIELD_CONTROL_CHARACTER:<field>` without logging the value,
+leaves an explicit NOT_RUN receipt and never calls Maven. Unused Maven version
+settings are not evaluated for a no-Java scan.
+Bootstrap and run share an exclusive, nonblocking advisory lock on the
+existing rollout directory. The admitted attempt retains that descriptor through
+preflight, analysis, postflight, cleanup and receipt publication. A cooperating
+contender exits 5 with `M3_ATTEMPT_BUSY` before touching the inventory, manifest or
+receipt; the current receipt belongs to the admitted owner, not the contender.
+Retry after the owner exits. A missing `flock` fails closed with
+`M3_ATTEMPT_LOCK_UNAVAILABLE`; other acquisition failures emit
+`M3_ATTEMPT_LOCK_FAILED` (exit 4). No lockfile or PID-based stale-lock cleanup
+is needed; inherited descriptors keep the lock until the last owner closes it.
+
+This requires Bash and util-linux `flock` on a filesystem supporting advisory
+directory locks. Only cooperating invocations using the same directory inode
+are serialized. This is not a guarantee against external file writers, directory
+replacement, non-cooperating older scripts, cross-host filesystems, abrupt partial
+artifact writes, or wrappers retaining inherited descriptors after the runner exits.
+A killed analysis is not a successful analysis; rerun explicitly.
 
 The runner reads one inventory snapshot, validates its exact BOOTSTRAP_V1
 record roster and independently recomputes the structural and bound roots
@@ -122,7 +172,7 @@ python3 .m3/atomize-patternize/test_scan_failure.py
 ```
 
 The fixture runs both actual shell entry points on temporary repositories, including partial
-traversal, stale receipt and healthy replay cases. It does not install or invoke an external recipe.
+traversal, stale receipt, healthy replay, all four contention pairings, process-group death, lock acquisition failure, admitted rebind receipt invalidation, receipt grammar and publication failure cases. It does not install or invoke an external recipe.
 
 ## Run
 
@@ -130,9 +180,24 @@ traversal, stale receipt and healthy replay cases. It does not install or invoke
 bash .m3/atomize-patternize/run.sh
 ```
 
+Both scripts resolve relative paths from the invoking directory.
+An inherited `CDPATH` remains available to the caller.
+
 Existing Maven reactors are used directly. Repositories without Maven build files use a temporary
 POM under `.m3/target/atomize-patternize/` and the Java roots from the verified source manifest.
 
 OpenRewrite DataTables are analysis evidence only. Any content drift, parse/dependency/build
 failure, or recipe failure is explicit residue to resolve; it is not permission to copy or mutate
 donor source.
+
+### Generated Maven input
+
+In external-envelope mode, the generated POM is a build input even though it
+lives under the excluded target tree. The runner stages the template beside
+the destination and retains its SHA-256 digest. It refuses a pre-existing
+nonordinary POM before invoking Maven. Each root requires the expected POM
+before invocation and after a zero exit. A changed or missing POM produces
+`M3_ENVELOPE_POM_DRIFT`, prevents the next root from running and withholds
+`PASS`. Maven failures keep their original exit status. Restore an ordinary
+destination and rerun. As with the source checks, an edit restored between
+observations can escape detection. No repository-wide target scan is added.

@@ -5,6 +5,9 @@ import os
 import hashlib
 from pathlib import Path
 import shutil
+import shlex
+import signal
+import time
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +20,7 @@ class ScanFailure(unittest.TestCase):
         self.root = Path(self.temp.name) / "repo"
         self.scripts = self.root / ".m3/atomize-patternize"
         self.scripts.mkdir(parents=True)
-        for name in ("run.sh", "bootstrap.sh"):
+        for name in ("run.sh", "bootstrap.sh", "attempt-lock.sh", "receipt-state.sh"):
             shutil.copyfile(BASE / name, self.scripts / name)
         self.target = self.root / ".m3/target/atomize-patternize"
         self.bin = Path(self.temp.name) / "bin"
@@ -27,6 +30,7 @@ class ScanFailure(unittest.TestCase):
         self.receipt = self.target / "execution-receipt.tsv"
 
     def tearDown(self):
+        self.doCleanups()
         self.temp.cleanup()
 
     def invoke(self, name):
@@ -439,6 +443,439 @@ class ScanFailure(unittest.TestCase):
         self.assert_manifest_digests()
         self.assert_status("PASS")
         self.assertTrue(calls.exists())
+
+    def hold_owner(self, entry, phase):
+        # A real process waits at a known callee, not an assumed scheduling delay.
+        marker = Path(self.temp.name) / "owner-started"
+        release = Path(self.temp.name) / "owner-release"
+        self.env.update(M3_TEST_ROLE="contender", M3_TEST_STARTED=str(marker),
+                        M3_TEST_RELEASE=str(release), SYNEXIA_REBIND_INVENTORY="1")
+        if phase == "maven":
+            hook = self.root / "mvnw"
+            tail = 'printf "%s\\n" "$M3_TEST_ROLE" >> "$M3_TEST_CALLS"\n'
+        else:
+            hook = self.bin / "find"
+            real_find = shutil.which("find")
+            tail = 'exec ' + shlex.quote(real_find) + ' "$@"\n'
+        hook.write_text(
+            '#!/bin/sh\nif [ "$M3_TEST_ROLE" = owner ]; then\n'
+            '  : > "$M3_TEST_STARTED"\n'
+            '  while [ ! -f "$M3_TEST_RELEASE" ]; do sleep 0.02; done\n'
+            'fi\n' + tail)
+        hook.chmod(0o755)
+        env = dict(self.env, M3_TEST_ROLE="owner")
+        owner = subprocess.Popen(["bash", str(self.scripts / entry)], env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, start_new_session=True)
+        self.addCleanup(self.stop_owner, owner, release)
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            if owner.poll() is not None or time.monotonic() > deadline:
+                self.fail("owner did not reach " + phase)
+            time.sleep(0.01)
+        print(f"scope={entry} callee={phase} phase=entered outcome=observed")
+        return owner, release
+
+    def stop_owner(self, owner, release):
+        release.touch()
+        try:
+            owner.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(owner.pid, signal.SIGKILL)
+            owner.communicate(timeout=10)
+
+    def contend(self, entry):
+        before = {p: p.read_bytes() for p in (self.inventory, self.receipt,
+                  self.target / "source-files.tsv") if p.exists()}
+        result = subprocess.run(["bash", str(self.scripts / entry)], env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        print(f"scope={entry} callee=attempt-lock phase=exit status={result.returncode} stderr={result.stderr.strip()!r}")
+        self.assertEqual(5, result.returncode)
+        self.assertIn("M3_ATTEMPT_BUSY", result.stderr)
+        for path, content in before.items():
+            self.assertEqual(content, path.read_bytes(), str(path))
+        if self.receipt not in before:
+            self.assertFalse(self.receipt.exists())
+
+    def assert_owner_finishes(self, owner, release):
+        release.touch()
+        out, err = owner.communicate(timeout=10)
+        print(f"scope=owner phase=exit status={owner.returncode} stdout={out.strip()!r} stderr={err.strip()!r}")
+        self.assertEqual(0, owner.returncode, err)
+
+    def test_run_rejects_simultaneous_run_without_clobber(self):
+        calls = self.java_setup()
+        owner, release = self.hold_owner("run.sh", "maven")
+        self.assert_status("NOT_RUN")
+        self.contend("run.sh")
+        self.assertFalse(calls.exists())
+        self.assert_owner_finishes(owner, release)
+        self.assert_status("PASS")
+        self.assertEqual("owner\n", calls.read_text())
+
+    def test_run_rejects_simultaneous_rebind(self):
+        self.java_setup()
+        owner, release = self.hold_owner("run.sh", "maven")
+        self.contend("bootstrap.sh")
+        self.assert_owner_finishes(owner, release)
+        self.assert_status("PASS")
+
+    def test_rebind_rejects_simultaneous_run(self):
+        self.java_setup()
+        owner, release = self.hold_owner("bootstrap.sh", "find")
+        self.contend("run.sh")
+        self.assert_owner_finishes(owner, release)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+
+    def test_rebind_rejects_simultaneous_rebind(self):
+        self.java_setup()
+        owner, release = self.hold_owner("bootstrap.sh", "find")
+        self.contend("bootstrap.sh")
+        self.assert_owner_finishes(owner, release)
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+
+    def test_owner_group_death_releases_lock(self):
+        self.java_setup()
+        owner, release = self.hold_owner("run.sh", "maven")
+        self.contend("run.sh")
+        os.killpg(owner.pid, signal.SIGKILL)
+        owner.communicate(timeout=10)
+        self.assertEqual(-signal.SIGKILL, owner.returncode)
+        release.touch()
+        self.assert_status("NOT_RUN")
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+
+    def test_lock_error_does_not_replace_receipt_or_manifest(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        before = [p.read_bytes() for p in (self.inventory, self.receipt, self.target / "source-files.tsv")]
+        hook = self.bin / "flock"
+        hook.write_text("#!/bin/sh\nexit 74\n")
+        hook.chmod(0o755)
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        for entry in ("run.sh", "bootstrap.sh"):
+            result = self.invoke(entry)
+            self.assertEqual(4, result.returncode)
+            self.assertIn("M3_ATTEMPT_LOCK_FAILED", result.stderr)
+            self.assertEqual(before, [p.read_bytes() for p in
+                             (self.inventory, self.receipt, self.target / "source-files.tsv")])
+        hook.unlink()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+
+
+
+    def test_missing_flock_fails_closed_before_shared_writes(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        paths = (self.inventory, self.receipt, self.target / "source-files.tsv")
+        before = [p.read_bytes() for p in paths]
+        (self.bin / "dirname").symlink_to(shutil.which("dirname"))
+        env = dict(self.env, PATH=str(self.bin), SYNEXIA_REBIND_INVENTORY="1")
+        for entry in ("run.sh", "bootstrap.sh"):
+            result = subprocess.run([shutil.which("bash"), str(self.scripts / entry)],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            print(f"scope={entry} callee=attempt-lock phase=missing-tool status={result.returncode} stderr={result.stderr.strip()!r}")
+            self.assertEqual(4, result.returncode)
+            self.assertIn("M3_ATTEMPT_LOCK_UNAVAILABLE", result.stderr)
+            self.assertEqual(before, [p.read_bytes() for p in paths])
+
+
+    def assert_reset_receipt(self):
+        self.assertEqual(b"kind\tvalue\nanalysisStatus\tNOT_RUN\n", self.receipt.read_bytes())
+
+    def test_new_binding_invalidates_previous_pass(self):
+        calls = self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+        prior = self.inventory.read_bytes()
+        (self.root / "Main.java").write_text("class Main { int x; }")
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+        self.assertNotEqual(prior, self.inventory.read_bytes())
+        self.assert_reset_receipt()
+        self.assertEqual("invoked\n", calls.read_text())
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+
+    def test_admitted_failed_rebind_invalidates_old_pass(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        before = self.inventory.read_bytes()
+        manifest = self.target / "source-files.tsv"
+        initial_manifest = manifest.read_bytes()
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        self.fail_find()
+        self.assert_refusal(self.invoke("bootstrap.sh"))
+        self.assertEqual(before, self.inventory.read_bytes())
+        self.assertEqual(initial_manifest, manifest.read_bytes())
+        self.assert_reset_receipt()
+
+    def test_equal_rebind_invalidates_previous_attempt_and_preserves_mode(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.receipt.chmod(0o640)
+        before = self.inventory.read_bytes()
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+        self.assertEqual(before, self.inventory.read_bytes())
+        self.assert_reset_receipt()
+        self.assertEqual(0o640, self.receipt.stat().st_mode & 0o777)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+        self.assertEqual(0o640, self.receipt.stat().st_mode & 0o777)
+
+    def test_unadmitted_bootstrap_retains_current_receipt(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        paths = (self.inventory, self.receipt, self.target / "source-files.tsv")
+        before = [p.read_bytes() for p in paths]
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_PLAN_INVENTORY_ALREADY_EXISTS", result.stderr)
+        self.assertEqual(before, [p.read_bytes() for p in paths])
+
+    def assert_invalid_receipt_field(self, env_name, field):
+        calls = self.java_setup()
+        for char in ("\t", "\r", "\n"):
+            with self.subTest(field=field, control=repr(char)):
+                self.env[env_name] = "prefix" + char + "suffix"
+                result = self.invoke("run.sh")
+                print(f"scope=run.sh callee=receipt-field field={field} control={ord(char)} status={result.returncode}")
+                self.assertEqual(4, result.returncode)
+                self.assertIn("M3_RECEIPT_FIELD_CONTROL_CHARACTER:" + field,
+                              result.stderr)
+                self.assertNotIn("prefix", result.stderr)
+                self.assert_status("NOT_RUN")
+                self.assertTrue(all(len(line.split("\t")) == 2
+                                    for line in self.receipt.read_text().splitlines()))
+                self.assertFalse(calls.exists())
+
+    def test_recipe_field_rejects_control_characters(self):
+        self.assert_invalid_receipt_field("SYNEXIA_ATOM_PATTERN_RECIPE", "recipe")
+
+    def test_recipe_version_rejects_control_characters(self):
+        self.assert_invalid_receipt_field("SYNEXIA_RECIPE_VERSION", "recipeArtifact")
+
+    def test_plugin_version_rejects_control_characters(self):
+        self.assert_invalid_receipt_field("SYNEXIA_REWRITE_PLUGIN_VERSION", "pluginVersion")
+
+    def test_no_java_receipt_rejects_bad_recipe_but_not_unused_maven_version(self):
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+        self.env["SYNEXIA_ATOM_PATTERN_RECIPE"] = "bad\nanalysisStatus\tPASS"
+        bad = self.invoke("run.sh")
+        self.assertEqual(4, bad.returncode)
+        self.assertIn("M3_RECEIPT_FIELD_CONTROL_CHARACTER:recipe", bad.stderr)
+        self.assert_reset_receipt()
+        self.env.pop("SYNEXIA_ATOM_PATTERN_RECIPE")
+        self.env["SYNEXIA_RECIPE_VERSION"] = "unused\nvalue"
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("NO_JAVA_SOURCE_ROOTS")
+
+    def test_receipt_alias_is_refused_without_touching_aliased_bytes(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        victim = Path(self.temp.name) / "external-evidence"
+        victim.write_bytes(b"prior independent evidence\n")
+        self.receipt.unlink()
+        self.receipt.symlink_to(victim)
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        for entry in ("bootstrap.sh", "run.sh"):
+            with self.subTest(entry=entry):
+                result = self.invoke(entry)
+                self.assertEqual(4, result.returncode)
+                self.assertIn("M3_RECEIPT_NOT_ORDINARY", result.stderr)
+                self.assertTrue(self.receipt.is_symlink())
+                self.assertEqual(b"prior independent evidence\n", victim.read_bytes())
+
+    def test_reset_publication_failure_refuses_before_shared_writes(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        paths = (self.inventory, self.receipt, self.target / "source-files.tsv")
+        before = [p.read_bytes() for p in paths]
+        real = shlex.quote(shutil.which("mv"))
+        hook = self.bin / "mv"
+        hook.write_text('#!/bin/sh\nfor arg do\n case "$arg" in *.reset.*) exit 74;; esac\ndone\nexec ' + real + ' "$@"\n')
+        hook.chmod(0o755)
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        for entry in ("bootstrap.sh", "run.sh"):
+            with self.subTest(entry=entry):
+                result = self.invoke(entry)
+                self.assertEqual(4, result.returncode)
+                self.assertIn("M3_RECEIPT_RESET_FAILED", result.stderr)
+                self.assertEqual(before, [p.read_bytes() for p in paths])
+                self.assertEqual([], list(self.target.glob("execution-receipt.tsv.reset.*")))
+
+
+
+    def test_receipt_directory_cannot_report_success(self):
+        self.java_setup()
+        wrapper = self.root / "mvnw"
+        wrapper.write_text("#!/bin/sh\ncd \"$(dirname \"$0\")\"\nrm .m3/target/atomize-patternize/execution-receipt.tsv\nmkdir .m3/target/atomize-patternize/execution-receipt.tsv\n")
+        result = self.invoke("run.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_RECEIPT_PUBLICATION_FAILED", result.stderr)
+        self.assertEqual([], list(self.receipt.iterdir()))
+
+
+    def test_generated_pom_drift_after_success(self):
+        result, _ = self.run_with_change(
+            'printf changed > .m3/target/atomize-patternize/pom.xml', reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_ENVELOPE_POM_DRIFT", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_removed_after_success(self):
+        result, _ = self.run_with_change('rm .m3/target/atomize-patternize/pom.xml', reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_ENVELOPE_POM_DRIFT", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_alias_after_success(self):
+        result, _ = self.run_with_change(
+            'p=.m3/target/atomize-patternize/pom.xml; mv "$p" "$p.orig"; ln -s pom.xml.orig "$p"',
+            reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_ENVELOPE_POM_DRIFT", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_drift_stops_next_root(self):
+        (self.root / "second").mkdir()
+        (self.root / "second/Other.java").write_text("class Other {}")
+        calls = self.java_setup(reactor=False)
+        (self.root / "mvnw").write_text(
+            '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\n'
+            'echo invoked >> "$M3_TEST_CALLS"\nprintf changed > .m3/target/atomize-patternize/pom.xml\n')
+        result = self.invoke("run.sh")
+        self.assertEqual("invoked\n", calls.read_text())
+        self.assertEqual(4, result.returncode)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_preexisting_alias_is_refused(self):
+        calls = self.java_setup(reactor=False)
+        original = self.root / "ordinary.txt"
+        original.write_text("retain")
+        (self.target / "pom.xml").symlink_to(original)
+        result = self.invoke("run.sh")
+        self.assertEqual("retain", original.read_text())
+        self.assertEqual(4, result.returncode)
+        self.assertFalse(calls.exists())
+        self.assert_status("NOT_RUN")
+
+    def test_generated_pom_wrapper_status_precedes_drift(self):
+        result, _ = self.run_with_change(
+            'rm .m3/target/atomize-patternize/pom.xml; exit 17', reactor=False)
+        self.assertEqual(17, result.returncode)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_healthy_replay_preserves_mode(self):
+        self.java_setup(reactor=False)
+        pom = self.target / "pom.xml"
+        pom.write_text("old")
+        pom.chmod(0o640)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+        before = (pom.read_bytes(), self.receipt.read_bytes())
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assertEqual(before, (pom.read_bytes(), self.receipt.read_bytes()))
+        self.assertEqual(0o640, pom.stat().st_mode & 0o777)
+        self.assertFalse(list(self.target.glob("envelope-stage.*")))
+
+
+    def check_completed_receipt(self, action, *, reactor=True, exit_code=0):
+        """Compare the completed receipt with its unperturbed replay."""
+        self.java_setup(reactor=reactor, exit_code=exit_code)
+        self.assertEqual(exit_code, self.invoke("run.sh").returncode)
+        expected = self.receipt.read_bytes()
+        self.receipt.chmod(0o640)
+        wrapper = self.root / "mvnw"
+        wrapper.write_text('#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\n'
+                           'for f in .m3/target/atomize-patternize/execution-receipt.??????; do\n'
+                           '  [ -f "$f" ] || continue\n  ' + action + '\ndone\n'
+                           f'exit {exit_code}\n')
+        result = self.invoke("run.sh")
+        print(f"boundary=publish exit={result.returncode} reactor={reactor} "
+              f"expectedBytes={len(expected)} observedBytes={self.receipt.stat().st_size}")
+        self.assertEqual(exit_code, result.returncode)
+        self.assert_status("FAIL" if exit_code else "PASS")
+        self.assertEqual(expected, self.receipt.read_bytes())
+        self.assertEqual(0o640, self.receipt.stat().st_mode & 0o777)
+        self.assertFalse(list(self.target.glob("execution-receipt.??????")))
+
+    def test_terminal_cleanup_keeps_reactor_binding(self):
+        self.check_completed_receipt('rm -f -- "$f"')
+
+    def test_terminal_cleanup_keeps_external_binding(self):
+        self.check_completed_receipt(': > "$f"', reactor=False)
+
+    def test_terminal_wrapper_status_cannot_replace_owner(self):
+        self.check_completed_receipt('printf "analysisStatus\\tFAIL\\n" >> "$f"')
+
+    def test_terminal_cleanup_keeps_failed_command_evidence(self):
+        self.check_completed_receipt('rm -f -- "$f"', exit_code=19)
+
+    def test_terminal_relative_scripts_use_local_directory(self):
+        shadow = Path(self.temp.name) / "other"
+        relative = self.scripts.relative_to(self.root)
+        (shadow / relative).mkdir(parents=True)
+        self.env["CDPATH"] = str(shadow)
+        for entry in ("bootstrap.sh", "run.sh"):
+            result = subprocess.run(["bash", str(relative / entry)], cwd=self.root,
+                                    env=self.env, capture_output=True, text=True, check=False)
+            print(f"boundary={entry} cdpath=shadow exit={result.returncode}")
+            self.assertEqual(0, result.returncode, result.stderr)
+        self.assert_status("NO_JAVA_SOURCE_ROOTS")
+        self.assertEqual([], list((shadow / relative).iterdir()))
+
+    def test_inventory_destination_directory_refused(self):
+        self.inventory.mkdir()
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_INVENTORY_NOT_ORDINARY", result.stderr)
+        self.assertNotIn("BOOTSTRAP_PASS", result.stdout)
+        self.assertEqual([], list(self.inventory.iterdir()))
+
+    def test_inventory_destination_dangling_link_refused(self):
+        self.inventory.symlink_to("unbound")
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertTrue(self.inventory.is_symlink())
+        self.assertFalse((self.scripts / "unbound").exists())
+
+    def test_inventory_destination_legacy_stage_left_alone(self):
+        self.target.mkdir(parents=True)
+        legacy = self.target / "inventory.tsv.new"
+        retained = self.target / "older"
+        retained.write_text("retained")
+        legacy.symlink_to(retained)
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(0, result.returncode)
+        self.assertEqual("retained", retained.read_text())
+        self.assertTrue(legacy.is_symlink())
+        self.assertFalse(self.inventory.is_symlink())
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+
+    def test_inventory_destination_failed_publication_preserves_binding(self):
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        before = self.inventory.read_bytes()
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        real_mv = shutil.which("mv")
+        self.assertIsNotNone(real_mv)
+        fake = self.bin / "mv"
+        fake.write_text("#!/bin/sh\nfor arg do last=$arg; done\n"
+                        "case $last in */inventory.tsv) exit 13;; esac\n"
+                        f'exec {shlex.quote(real_mv)} "$@"\n')
+        fake.chmod(0o755)
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_INVENTORY_PUBLICATION_FAILED", result.stderr)
+        self.assertEqual(before, self.inventory.read_bytes())
+        self.assertFalse(list(self.scripts.glob("inventory.tsv.stage.*")))
+        self.assert_reset_receipt()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

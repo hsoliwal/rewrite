@@ -47,16 +47,20 @@ final class TaskJournalIntegrityTest {
     private static Map<String, String> snapshot(Path root) throws IOException {
         var result = new TreeMap<String, String>();
         if (Files.notExists(root)) return result;
-        Path lock = root.resolve("recovery").resolve(TASK).resolve("task.lock");
         try (var paths = Files.walk(root)) {
             for (Path path : paths.filter(Files::isRegularFile).toList()) {
-                if (path.equals(lock)) {
-                    continue;
-                }
                 result.put(root.relativize(path).toString(), Ledger.digest(Files.readString(path)));
             }
         }
         return result;
+    }
+
+    /** An otherwise idle lookup adds only the persistent, empty coordination file. */
+    private static Map<String, String> expectedAfterLookup(Path root) throws IOException {
+        var expected = new TreeMap<>(snapshot(root));
+        String lock = Path.of("recovery", TASK, "task.lock").toString();
+        assertNull(expected.put(lock, Ledger.digest("")));
+        return expected;
     }
 
     private static TaskMemory.Decision lookup(Path root) throws IOException {
@@ -67,16 +71,35 @@ final class TaskJournalIntegrityTest {
     void validChainAndEmptyStoreRetainTheirDecisions() throws IOException {
         Path root = store.resolve("valid");
         List<String> ids = journal(root, 0, 1, 2);
-        var before = snapshot(root);
+        var before = expectedAfterLookup(root);
         var expected = new TaskMemory.Decision(TaskMemory.Action.BLOCKED, ids.getLast(),
                 "RECIPE_REFUSED", List.of());
         assertEquals(expected, lookup(root));
         assertEquals(expected, lookup(root));
         assertEquals(before, snapshot(root));
         Path empty = store.resolve("empty");
+        var expectedEmpty = expectedAfterLookup(empty);
         assertEquals(TaskMemory.Action.MISS, lookup(empty).state());
-        assertTrue(snapshot(empty).isEmpty());
-        assertTrue(Files.isRegularFile(empty.resolve("recovery").resolve(TASK).resolve("task.lock")));
+        assertEquals(expectedEmpty, snapshot(empty));
+        assertFalse(Files.exists(empty.resolve("tasks")));
+    }
+
+    @Test
+    void firstSubmissionDistinguishesBrokenHistoryFromAnEmptyStore() throws IOException {
+        Path broken = store.resolve("first-broken");
+        journal(broken, 2, 1, 0);
+        var expected = expectedAfterLookup(broken);
+        assertThrows(IOException.class, () -> new TaskMemory(broken).submit(TASK, CONTEXT, INPUT,
+                writer -> fail("Disconnected cycle reached proposal generation")));
+        assertEquals(expected, snapshot(broken));
+
+        Path empty = store.resolve("first-empty");
+        var expectedEmpty = expectedAfterLookup(empty);
+        var stop = new IOException("Proposal requested");
+        assertSame(stop, assertThrows(IOException.class, () -> new TaskMemory(empty).submit(
+                TASK, CONTEXT, INPUT, writer -> { throw stop; })));
+        assertEquals(expectedEmpty, snapshot(empty));
+        assertFalse(Files.exists(empty.resolve("tasks")));
     }
 
     @Test
@@ -85,9 +108,13 @@ final class TaskJournalIntegrityTest {
         for (int i = 0; i < cases.length; i++) {
             Path root = store.resolve("broken-" + i);
             journal(root, cases[i]);
-            var before = snapshot(root);
+            var before = expectedAfterLookup(root);
             assertThrows(IOException.class, () -> lookup(root));
             assertThrows(IOException.class, () -> lookup(root));
+            var tasks = new TaskMemory(root);
+            assertThrows(IOException.class, () -> tasks.submit(TASK, CONTEXT, INPUT, writer -> {
+                throw new AssertionError("Invalid history reached proposal generation");
+            }));
             assertEquals(before, snapshot(root));
         }
     }
