@@ -81,7 +81,7 @@ public class FindMultiselect extends Recipe {
         Boolean caseSensitive;
         Boolean multiline;
         Boolean dotAll;
-        if (regexOptions != null) {
+        if (Boolean.TRUE.equals(regex) && regexOptions != null) {
             Set<String> lowerCaseOptions = regexOptions.stream()
                     .map(String::toLowerCase)
                     .collect(toSet());
