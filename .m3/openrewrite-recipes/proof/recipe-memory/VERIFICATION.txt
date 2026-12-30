@@ -1,0 +1,9 @@
+Reference selector: 96 generated plans, 15,947 checks, Java only.
+Adapter: compiler source/target 21, strict lint, existing selectVerified.
+Maven 3.9.11, OpenRewrite Maven 5.23.1.
+Fresh dry run produced an unused import patch without editing the fixture.
+Rewrite produced exact expected postimage; repeat dry run produced no patch.
+Independent JUnit: one passed test. A changed arithmetic implementation failed the same test.
+Two fresh Python processes, normal and optimized, reused the exact receipt with zero rewrite goals.
+One-byte source drift and one-byte receipt alteration each returned HOLD.
+No model was called. No production runtime, provider, or upstream execution was qualified.

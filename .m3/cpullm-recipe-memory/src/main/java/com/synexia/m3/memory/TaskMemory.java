@@ -15,6 +15,7 @@ import java.util.TreeMap;
  * tag constraints, independent of a generated summary. Serialize calls per store.
  */
 public final class TaskMemory {
+    private static final System.Logger LOG = System.getLogger(TaskMemory.class.getName());
     private final Path tasks;
     private final RecipeMemory memory;
     private final Recovery recovery;
@@ -42,9 +43,14 @@ public final class TaskMemory {
         }
     }
 
+    private record Binding(String context, String input) {}
     private record Link(String task, String id, boolean residue, String previous) {}
     private record Attempt(Link link, String input, String output, String context, Action state,
-                           String check, RecipeMemory.Move move) {}
+                           String check, RecipeMemory.Move move) {
+        private Binding binding() {
+            return new Binding(context, input);
+        }
+    }
 
     /** Look up one task, including failed attempts. Text only explains lexical relevance. */
     public Decision resolve(String task, String context, String input, String text) throws IOException {
@@ -93,11 +99,7 @@ public final class TaskMemory {
         if (parents.isEmpty()) {
             return new Decision(Action.MISS, "", "", List.of());
         }
-        var matches = parents.stream().map(a -> match(a, text))
-                .sorted(java.util.Comparator.comparingInt(RecipeMemory.Match::score).reversed()
-                        .thenComparing(RecipeMemory.Match::id))
-                .limit(100).toList();
-        return new Decision(Action.ADAPT, "", "", matches);
+        return new Decision(Action.ADAPT, "", "", matchParents(parents, text));
     }
 
     private static RecipeMemory.Match match(Attempt a, String text) {
@@ -106,6 +108,35 @@ public final class TaskMemory {
         var index = new RecipeIndex(List.of(RecipeMemory.document(id, move)));
         List<RecipeIndex.Hit> hits = index.search(text, Set.of(), 1);
         var hit = hits.isEmpty() ? new RecipeIndex.Hit(id, 0, Set.of()) : hits.getFirst();
+        return match(a, hit);
+    }
+
+    /** Rank the verified roster once and preserve the legacy zero-score fallback. */
+    private static List<RecipeMemory.Match> matchParents(List<Attempt> parents, String text) {
+        Map<String, Attempt> byId = new TreeMap<>();
+        var documents = new ArrayList<RecipeIndex.Document>(parents.size());
+        for (Attempt parent : parents) {
+            String id = parent.link().id();
+            byId.put(id, parent);
+            documents.add(RecipeMemory.document(id, parent.move()));
+        }
+        var index = new RecipeIndex(documents);
+        var matches = new ArrayList<RecipeMemory.Match>(Math.min(100, parents.size()));
+        for (RecipeIndex.Hit hit : index.search(text, Set.of(), 100)) {
+            matches.add(match(byId.remove(hit.id()), hit));
+        }
+        for (var entry : byId.entrySet()) {
+            if (matches.size() == 100) {
+                break;
+            }
+            matches.add(match(entry.getValue(), new RecipeIndex.Hit(entry.getKey(), 0, Set.of())));
+        }
+        return List.copyOf(matches);
+    }
+
+    private static RecipeMemory.Match match(Attempt a, RecipeIndex.Hit hit) {
+        var move = a.move();
+        String id = a.link().id();
         var candidate = new RecipeMemory.Candidate(move.plan(), move.input(), move.output(), move.check());
         return new RecipeMemory.Match(id, hit.score(), hit.matchedTags(),
                 RecipeMemory.State.valueOf(a.state().name()), candidate);
@@ -178,8 +209,43 @@ public final class TaskMemory {
         if (!all.keySet().containsAll(replaced)) {
             throw new IOException("Missing task predecessor");
         }
+        validateChains(all, replaced);
         all.keySet().removeAll(replaced);
         return List.copyOf(all.values());
+    }
+
+    private static void validateChains(Map<String, Attempt> all, Set<String> replaced) throws IOException {
+        LOG.log(System.Logger.Level.DEBUG, "task history attempts={0} heads={1}",
+                all.size(), all.size() - replaced.size());
+        // Every finite predecessor chain must be reachable from an unreplaced frontier.
+        // A disconnected cyclic component would otherwise disappear as a false MISS.
+        var visited = new HashSet<String>();
+        var bindings = new HashSet<Binding>();
+        for (var entry : all.entrySet()) {
+            if (replaced.contains(entry.getKey())) {
+                continue;
+            }
+            // Two stores may each have a valid head for the same task, context and input.
+            // Never use hash ordering to choose a winner after those stores are combined.
+            Binding binding = entry.getValue().binding();
+            if (!bindings.add(binding)) {
+                throw new IOException("Ambiguous task binding");
+            }
+            String id = entry.getKey();
+            while (!id.isEmpty()) {
+                if (!visited.add(id)) {
+                    throw new IOException("Inconsistent task predecessor chain");
+                }
+                Attempt attempt = all.get(id);
+                if (!binding.equals(attempt.binding())) {
+                    throw new IOException("Task correction changed context or input");
+                }
+                id = attempt.link().previous();
+            }
+        }
+        if (visited.size() != all.size()) {
+            throw new IOException("Cyclic task predecessor chain");
+        }
     }
 
     private Attempt load(Link link) throws IOException {
