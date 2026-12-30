@@ -20,7 +20,8 @@ source "$here/attempt-lock.sh"
 acquire_attempt_lock "$here"
 mkdir -p "$target"
 # The receipt describes this admitted invocation, never a previous successful run.
-printf 'kind\tvalue\nanalysisStatus\tNOT_RUN\n' > "$receipt"
+source "$here/receipt-state.sh"
+reset_analysis_receipt "$receipt"
 [[ -f "$inventory" && ! -L "$inventory" ]] || fail "M3_PLAN_INVENTORY_REQUIRED"
 body="$target/source-files.body"
 sorted="$target/source-files.sorted"
@@ -45,7 +46,7 @@ finish_receipt() {
         analysis_status=FAIL
       fi
       if ! printf 'analysisStatus\t%s\n' "$analysis_status" >> "$receipt_stage" ||
-         ! mv -f -- "$receipt_stage" "$receipt"; then
+         ! mv -fT -- "$receipt_stage" "$receipt"; then
         rm -f -- "$receipt_stage"
         fail "M3_RECEIPT_PUBLICATION_FAILED"
       fi
@@ -193,6 +194,7 @@ bound_root="$(
 [[ "$bound_root" == "$(awk -F $'\t' '$1=="boundRoot" {print $2}' "$inventory")" ]] ||
   fail "M3_BOUND_ROOT_DRIFT"
 
+require_receipt_field recipe "$recipe"
 receipt_stage="$(mktemp "$target/execution-receipt.XXXXXX")"
 chmod --reference="$receipt" "$receipt_stage"
 {
@@ -215,6 +217,8 @@ fi
 version="${SYNEXIA_RECIPE_VERSION:?set SYNEXIA_RECIPE_VERSION to an installed synexia-openrewrite-recipes version}"
 plugin="${SYNEXIA_REWRITE_PLUGIN_VERSION:-5.23.1}"
 artifact="com.synexia:synexia-openrewrite-recipes:${version}"
+require_receipt_field recipeArtifact "$artifact"
+require_receipt_field pluginVersion "$plugin"
 printf 'recipeArtifact\t%s\npluginVersion\t%s\n' "$artifact" "$plugin" >> "$receipt_stage"
 
 if [[ -x "$repo/mvnw" ]]; then
