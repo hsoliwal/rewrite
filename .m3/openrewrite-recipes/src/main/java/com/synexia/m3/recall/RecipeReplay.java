@@ -16,6 +16,8 @@ import org.openrewrite.tree.ParseError;
 
 /** In-memory check of a pinned single-source plan. Host factories must be pure and validate all options. */
 public final class RecipeReplay {
+    private static final System.Logger LOG = System.getLogger(RecipeReplay.class.getName());
+
     @FunctionalInterface
     public interface Factory {
         Recipe create(Map<String, String> options);
@@ -30,22 +32,62 @@ public final class RecipeReplay {
     /** Reparse the postimage to ensure recipe markers cannot conceal a second edit. */
     public String check(RecipePlan plan, String currentContext, String input,
                         Function<String, SourceFile> parser) {
+        admit(plan, currentContext, input);
+        SourceFile source = parse(parser, input);
+        String output = run(bind(plan), source, false);
+        requireOutput(plan, output);
+        SourceFile reparsed = fresh(parser, output, source);
+        run(bind(plan), reparsed, true);
+        return output;
+    }
+
+    /**
+     * Check a plan whose contract requires every occurrence to change printed bytes.
+     * Keep one ordered source, reparse after each edit and test each occurrence again
+     * against the final source. Use check for recipes with optional or marker-only steps.
+     */
+    public String checkEach(RecipePlan plan, String currentContext, String input,
+                            Function<String, SourceFile> parser) {
+        admit(plan, currentContext, input);
+        SourceFile current = parse(parser, input);
+        String text = input;
+        for (RecipePlan.Step step : plan.steps()) {
+            LOG.log(System.Logger.Level.DEBUG, "required edit id={0} pass=apply", step.id());
+            String next = run(bind(step), current, false);
+            if (text.equals(next)) {
+                throw new IllegalStateException("Step did not change printed source: " + step.id());
+            }
+            current = fresh(parser, next, current);
+            text = next;
+        }
+        requireOutput(plan, text);
+        for (RecipePlan.Step step : plan.steps()) {
+            LOG.log(System.Logger.Level.DEBUG, "required edit id={0} pass=verify", step.id());
+            run(bind(step), current, true);
+        }
+        return text;
+    }
+
+    private void admit(RecipePlan plan, String currentContext, String input) {
         if (!plan.context().equals(currentContext) || !plan.before().equals(RecipePlan.sha256(input))) {
             throw new IllegalArgumentException("Input or context drift");
         }
         preflight(plan);
-        SourceFile source = parse(parser, input);
-        Path path = source.getSourcePath();
-        String output = run(plan, source, false);
+    }
+
+    private static void requireOutput(RecipePlan plan, String output) {
         if (!plan.after().equals(RecipePlan.sha256(output))) {
             throw new IllegalStateException("Unexpected output");
         }
+    }
+
+    private static SourceFile fresh(Function<String, SourceFile> parser, String output, SourceFile source) {
+        Path path = source.getSourcePath();
         SourceFile fresh = parse(parser, output);
         if (fresh == source || !path.equals(fresh.getSourcePath())) {
             throw new IllegalStateException("Reparse must produce a fresh source at the same path");
         }
-        run(plan, fresh, true);
-        return output;
+        return fresh;
     }
 
     private static SourceFile parse(Function<String, SourceFile> parser, String text) {
@@ -72,18 +114,22 @@ public final class RecipeReplay {
     private CompositeRecipe bind(RecipePlan plan) {
         List<Recipe> recipes = new ArrayList<>();
         for (RecipePlan.Step step : plan.steps()) {
-            Recipe recipe = registry.get(step.name()).create(step.options());
-            if (!recipe.getName().equals(step.name()) || recipe.validateAll().stream().anyMatch(v -> !v.isValid())) {
-                throw new IllegalArgumentException("Recipe binding or options mismatch");
-            }
-            recipes.add(recipe);
+            recipes.add(bind(step));
         }
         return new CompositeRecipe(recipes);
     }
 
-    private String run(RecipePlan plan, SourceFile source, boolean verify) {
+    private Recipe bind(RecipePlan.Step step) {
+        Recipe recipe = registry.get(step.name()).create(step.options());
+        if (!recipe.getName().equals(step.name()) || recipe.validateAll().stream().anyMatch(v -> !v.isValid())) {
+            throw new IllegalArgumentException("Recipe binding or options mismatch");
+        }
+        return recipe;
+    }
+
+    private static String run(Recipe recipe, SourceFile source, boolean verify) {
         var context = new InMemoryExecutionContext(error -> { throw new IllegalStateException(error); });
-        var changes = bind(plan)
+        var changes = recipe
                 .run(new InMemoryLargeSourceSet(List.of(source)), context, 1)
                 .getChangeset().getAllResults();
         if (changes.isEmpty()) return source.printAll();

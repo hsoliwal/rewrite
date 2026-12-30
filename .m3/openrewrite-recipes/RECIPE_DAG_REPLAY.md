@@ -92,3 +92,19 @@ Run `mvn -B -ntp -fae -f .m3/openrewrite-recipes/pom.xml clean verify`.
 [Replay tests](src/test/java/com/synexia/m3/recall/RecipeReplayTest.java)
 exercise a Java type change, option round trips, reloaded discovery,
 fixed points and negative cases. This addition builds on fork PR #34.
+
+## Required edits
+
+Choose `RecipeReplay.checkEach` when every recorded occurrence promises a
+visible edit. A type rename can succeed while a stale method matcher does
+nothing. A final digest of that partial change alone cannot distinguish
+this failure. The strict runner rejects it and reports the occurrence ID.
+It reparses after each edit for fresh attribution, checks the final bytes,
+then requires every step to abstain on the final source. The host must bind
+this policy into its provider revision when caching results.
+
+Use `check` for composite semantics such as conditional steps or markers
+shared within a pass. It continues to validate the final result as a whole.
+Both paths use the same plan, option checks and trusted factory registry.
+A visible edit alone cannot establish that an intended behavior was fixed.
+Keep an independent test for the original defect.
