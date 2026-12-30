@@ -1,0 +1,12 @@
+PASS normal 0 rewrite-core/src/main/java/org/openrewrite/text/Find.java refused-and-unchanged
+PASS normal 1 rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java refused-and-unchanged
+PASS normal 2 rewrite-core/src/test/java/org/openrewrite/text/FindTest.java refused-and-unchanged
+PASS normal 3 rewrite-core/src/test/java/org/openrewrite/text/FindMultiselectTest.java refused-and-unchanged
+PASS normal 4 rewrite-core/src/test/java/org/openrewrite/text/FindAndReplaceLiteralTest.java refused-and-unchanged
+PASS normal mixed refused-and-unchanged
+PASS optimized 0 rewrite-core/src/main/java/org/openrewrite/text/Find.java refused-and-unchanged
+PASS optimized 1 rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java refused-and-unchanged
+PASS optimized 2 rewrite-core/src/test/java/org/openrewrite/text/FindTest.java refused-and-unchanged
+PASS optimized 3 rewrite-core/src/test/java/org/openrewrite/text/FindMultiselectTest.java refused-and-unchanged
+PASS optimized 4 rewrite-core/src/test/java/org/openrewrite/text/FindAndReplaceLiteralTest.java refused-and-unchanged
+PASS optimized mixed refused-and-unchanged

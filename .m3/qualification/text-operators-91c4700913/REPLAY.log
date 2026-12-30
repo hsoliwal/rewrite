@@ -1,0 +1,4 @@
+REPLAY changes=5
+REPLAY changes=0
+REFUSE: mixed, missing or drifted receiver state
+DRIFT_EXIT=1

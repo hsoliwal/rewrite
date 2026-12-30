@@ -1,0 +1,9 @@
+PASS source-bound current upstream, donor #51 and literal test donor #55 (14 occurrences)
+PASS five-path patch generated from reviewed source identities and exact postimage hashes
+PASS replay 5 changes and repeat 0; six refusal controls normal and six optimized
+FAIL exact upstream en-US 42/45: first LF, literal false, literal null
+FAIL exact upstream tr-TR 41/45: same three plus uppercase ASCII option keys
+PASS candidate en-US 45/45 no skip
+PASS candidate tr-TR 45/45 no skip
+PASS FindAndReplace unchanged production: 13 upstream and 5 donor visitor controls all four arms
+HOLD full Gradle, outstanding sync paths, #55 separate sidecar replay gate, hosted CI

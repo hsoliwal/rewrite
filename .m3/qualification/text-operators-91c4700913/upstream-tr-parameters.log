@@ -1,0 +1,209 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] -------< com.synexia.verify:rewrite-text-operator-qualification >-------
+[INFO] Building rewrite-text-operator-qualification 1.0-SNAPSHOT
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ rewrite-text-operator-qualification ---
+[INFO] skip non existing resourceDirectory <WORKSPACE>/evidence/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ rewrite-text-operator-qualification ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 3 source files with javac [debug parameters release 21] to ../upstream-tr-parameters/classes
+[INFO] Annotation processing is enabled because one or more processors were found
+  on the class path. A future release of javac may disable annotation processing
+  unless at least one processor is specified by name (-processor), or a search
+  path is specified (--processor-path, --processor-module-path), or annotation
+  processing is enabled explicitly (-proc:only, -proc:full).
+  Use -Xlint:-options to suppress this message.
+  Use -proc:none to disable annotation processing.
+[INFO] <WORKSPACE>/upstream/rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java: <WORKSPACE>/upstream/rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java uses unchecked or unsafe operations.
+[INFO] <WORKSPACE>/upstream/rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java: Recompile with -Xlint:unchecked for details.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ rewrite-text-operator-qualification ---
+[INFO] skip non existing resourceDirectory <WORKSPACE>/evidence/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ rewrite-text-operator-qualification ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 4 source files with javac [debug parameters release 21] to ../upstream-tr-parameters/test-classes
+[INFO] Annotation processing is enabled because one or more processors were found
+  on the class path. A future release of javac may disable annotation processing
+  unless at least one processor is specified by name (-processor), or a search
+  path is specified (--processor-path, --processor-module-path), or annotation
+  processing is enabled explicitly (-proc:only, -proc:full).
+  Use -Xlint:-options to suppress this message.
+  Use -proc:none to disable annotation processing.
+[INFO] 
+[INFO] --- surefire:3.5.4:test (default-test) @ rewrite-text-operator-qualification ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running org.openrewrite.text.FindMultiselectTest
+[ERROR] Tests run: 10, Failures: 3, Errors: 0, Skipped: 0, Time elapsed: 6.070 s <<< FAILURE! -- in org.openrewrite.text.FindMultiselectTest
+[ERROR] org.openrewrite.text.FindMultiselectTest.ignoreRegexOptionsWhenRegexIsOmitted -- Time elapsed: 0.400 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 
+[Unexpected result in "file.txt":
+diff --git a/file.txt b/file.txt
+index 3372806..617062c 100644
+--- a/file.txt
++++ b/file.txt
+@@ -1 +1 @@ 
+-~~>Text and ~~>text
+\ No newline at end of file
++Text and ~~>text
+\ No newline at end of file
+] 
+expected: "~~>Text and ~~>text"
+ but was: "Text and ~~>text"
+	at org.openrewrite.test.RewriteTest.assertContentEquals(RewriteTest.java:702)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:584)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:159)
+	at org.openrewrite.text.FindMultiselectTest.ignoreRegexOptionsWhenRegexIsOmitted(FindMultiselectTest.java:84)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] org.openrewrite.text.FindMultiselectTest.honorUppercaseRegexOptions -- Time elapsed: 0.065 s <<< FAILURE!
+java.lang.AssertionError: Recipe was expected to make a change but made no changes.
+	at org.openrewrite.test.LargeSourceSetCheckingExpectedCycles.afterCycle(LargeSourceSetCheckingExpectedCycles.java:134)
+	at org.openrewrite.RecipeScheduler.runRecipeCycles(RecipeScheduler.java:119)
+	at org.openrewrite.RecipeScheduler.scheduleRun(RecipeScheduler.java:63)
+	at org.openrewrite.Recipe.run(Recipe.java:516)
+	at org.openrewrite.test.RewriteRunner.run(RewriteRunner.java:51)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:453)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:159)
+	at org.openrewrite.text.FindMultiselectTest.honorUppercaseRegexOptions(FindMultiselectTest.java:92)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] org.openrewrite.text.FindMultiselectTest.ignoreRegexOptionsForLiteralText -- Time elapsed: 0.244 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 
+[Unexpected result in "file.txt":
+diff --git a/file.txt b/file.txt
+index 6729408..36421ce 100644
+--- a/file.txt
++++ b/file.txt
+@@ -1 +1 @@ 
+-~~>A.B and ~~>a.b and axb
+\ No newline at end of file
++A.B and ~~>a.b and axb
+\ No newline at end of file
+] 
+expected: "~~>A.B and ~~>a.b and axb"
+ but was: "A.B and ~~>a.b and axb"
+	at org.openrewrite.test.RewriteTest.assertContentEquals(RewriteTest.java:702)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:584)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:159)
+	at org.openrewrite.text.FindMultiselectTest.ignoreRegexOptionsForLiteralText(FindMultiselectTest.java:76)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[INFO] Running org.openrewrite.text.FindTest
+[ERROR] Tests run: 17, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 1.143 s <<< FAILURE! -- in org.openrewrite.text.FindTest
+[ERROR] org.openrewrite.text.FindTest.matchBeginningWithLineFeed -- Time elapsed: 0.016 s <<< FAILURE!
+java.lang.AssertionError: Failed to parse sources or run recipe
+	at org.openrewrite.test.RewriteTest.lambda$defaultExecutionContext$14(RewriteTest.java:722)
+	at org.openrewrite.scheduling.RecipeRunCycle.handleError(RecipeRunCycle.java:823)
+	at org.openrewrite.scheduling.RecipeRunCycle.lambda$editSource$10(RecipeRunCycle.java:479)
+	at org.openrewrite.scheduling.RecipeStack.reduce(RecipeStack.java:73)
+	at org.openrewrite.scheduling.RecipeRunCycle.editSource(RecipeRunCycle.java:362)
+	at org.openrewrite.scheduling.RecipeRunCycle.lambda$editSources$8(RecipeRunCycle.java:332)
+	at org.openrewrite.internal.InMemoryLargeSourceSet.lambda$edit$0(InMemoryLargeSourceSet.java:86)
+	at org.openrewrite.internal.ListUtils.map(ListUtils.java:245)
+	at org.openrewrite.internal.ListUtils.map(ListUtils.java:269)
+	at org.openrewrite.internal.InMemoryLargeSourceSet.edit(InMemoryLargeSourceSet.java:85)
+	at org.openrewrite.scheduling.RecipeRunCycle.editSources(RecipeRunCycle.java:332)
+	at org.openrewrite.RecipeScheduler.runRecipeCycles(RecipeScheduler.java:108)
+	at org.openrewrite.RecipeScheduler.scheduleRun(RecipeScheduler.java:63)
+	at org.openrewrite.Recipe.run(Recipe.java:516)
+	at org.openrewrite.test.RewriteRunner.run(RewriteRunner.java:51)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:453)
+	at org.openrewrite.test.RewriteTest.rewriteRun(RewriteTest.java:159)
+	at org.openrewrite.text.FindTest.matchBeginningWithLineFeed(FindTest.java:365)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.IndexOutOfBoundsException: Range [9, 8) out of bounds for length 18
+	at java.base/jdk.internal.util.Preconditions$3.apply(Preconditions.java:71)
+	at java.base/jdk.internal.util.Preconditions$3.apply(Preconditions.java:68)
+	at java.base/jdk.internal.util.Preconditions$4.apply(Preconditions.java:213)
+	at java.base/jdk.internal.util.Preconditions$4.apply(Preconditions.java:210)
+	at java.base/jdk.internal.util.Preconditions.outOfBounds(Preconditions.java:98)
+	at java.base/jdk.internal.util.Preconditions.outOfBoundsCheckFromToIndex(Preconditions.java:112)
+	at java.base/jdk.internal.util.Preconditions.checkFromToIndex(Preconditions.java:349)
+	at java.base/java.lang.AbstractStringBuilder.append(AbstractStringBuilder.java:692)
+	at java.base/java.lang.StringBuilder.append(StringBuilder.java:218)
+	at org.openrewrite.text.Find$1.truncateContext(Find.java:258)
+	at org.openrewrite.text.Find$1.lambda$visit$0(Find.java:200)
+	at org.openrewrite.text.Find$1.processMatches(Find.java:237)
+	at org.openrewrite.text.Find$1.visit(Find.java:176)
+	at org.openrewrite.text.Find$1.visit(Find.java:116)
+	at org.openrewrite.TreeVisitor.visit(TreeVisitor.java:154)
+	at org.openrewrite.scheduling.RecipeRunCycle.lambda$editSource$9(RecipeRunCycle.java:456)
+	at org.openrewrite.table.RecipeRunStats$PhaseTimer.recordTimed(RecipeRunStats.java:141)
+	at org.openrewrite.table.RecipeRunStats$RecipeTimers.recordEdit(RecipeRunStats.java:129)
+	at org.openrewrite.table.RecipeRunStats.recordEdit(RecipeRunStats.java:60)
+	at org.openrewrite.scheduling.RecipeRunCycle.lambda$editSource$10(RecipeRunCycle.java:452)
+	... 18 more
+
+[INFO] Running org.openrewrite.text.FindAndReplaceTest
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.908 s -- in org.openrewrite.text.FindAndReplaceTest
+[INFO] Running org.openrewrite.text.FindAndReplaceLiteralTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.113 s -- in org.openrewrite.text.FindAndReplaceLiteralTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   FindMultiselectTest.honorUppercaseRegexOptions:92 Recipe was expected to make a change but made no changes.
+[ERROR]   FindMultiselectTest.ignoreRegexOptionsForLiteralText:76 [Unexpected result in "file.txt":
+diff --git a/file.txt b/file.txt
+index 6729408..36421ce 100644
+--- a/file.txt
++++ b/file.txt
+@@ -1 +1 @@ 
+-~~>A.B and ~~>a.b and axb
+\ No newline at end of file
++A.B and ~~>a.b and axb
+\ No newline at end of file
+] 
+expected: "~~>A.B and ~~>a.b and axb"
+ but was: "A.B and ~~>a.b and axb"
+[ERROR]   FindMultiselectTest.ignoreRegexOptionsWhenRegexIsOmitted:84 [Unexpected result in "file.txt":
+diff --git a/file.txt b/file.txt
+index 3372806..617062c 100644
+--- a/file.txt
++++ b/file.txt
+@@ -1 +1 @@ 
+-~~>Text and ~~>text
+\ No newline at end of file
++Text and ~~>text
+\ No newline at end of file
+] 
+expected: "~~>Text and ~~>text"
+ but was: "Text and ~~>text"
+[ERROR]   FindTest.matchBeginningWithLineFeed:365 Failed to parse sources or run recipe
+[INFO] 
+[ERROR] Tests run: 45, Failures: 4, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  47.299 s
+[INFO] Finished at: 2026-12-30T19:14:01+05:30
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test (default-test) on project rewrite-text-operator-qualification: There are test failures.
+[ERROR] 
+[ERROR] See <WORKSPACE>/upstream-tr-parameters/surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

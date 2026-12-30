@@ -1,0 +1,28 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion><groupId>com.synexia.verify</groupId><artifactId>rewrite-text-operator-qualification</artifactId><version>1.0-SNAPSHOT</version>
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release><maven.compiler.parameters>true</maven.compiler.parameters><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <sourceRoot>${project.basedir}/../candidate/rewrite-core</sourceRoot><testRoot>${project.basedir}/../candidate/rewrite-core</testRoot>
+    <outputRoot>${project.basedir}/../build</outputRoot><language>en</language><country>US</country>
+  </properties>
+  <dependencies>
+    <dependency><groupId>org.openrewrite</groupId><artifactId>rewrite-core</artifactId><version>8.90.4</version></dependency>
+    <dependency><groupId>org.openrewrite</groupId><artifactId>rewrite-test</artifactId><version>8.90.4</version><scope>test</scope></dependency>
+    <dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>1.18.42</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.jspecify</groupId><artifactId>jspecify</artifactId><version>1.0.0</version></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.14.4</version><scope>test</scope></dependency>
+    <dependency><groupId>org.assertj</groupId><artifactId>assertj-core</artifactId><version>3.27.7</version><scope>test</scope></dependency>
+  </dependencies>
+  <build>
+    <directory>${outputRoot}</directory>
+    <sourceDirectory>${sourceRoot}/src/main/java</sourceDirectory>
+    <testSourceDirectory>${testRoot}/src/test/java</testSourceDirectory>
+    <plugins>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version>
+        <configuration><argLine>-Duser.language=${language} -Duser.country=${country}</argLine><forkCount>1</forkCount><reuseForks>true</reuseForks></configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>
