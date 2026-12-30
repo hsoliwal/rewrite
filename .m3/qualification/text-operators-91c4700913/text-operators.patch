@@ -1,0 +1,178 @@
+--- a/rewrite-core/src/main/java/org/openrewrite/text/Find.java
++++ b/rewrite-core/src/main/java/org/openrewrite/text/Find.java
+@@ -180,7 +180,7 @@
+ 
+                                 // For the first match, search backwards
+                                 if (isFirstMatch.get()) {
+-                                    lastNewLineIndex.set(fullText.lastIndexOf('\n', matchStart));
++                                    lastNewLineIndex.set(fullText.lastIndexOf('\n', matchStart - 1));
+                                     nextNewLineIndex.set(fullText.indexOf('\n', lastNewLineIndex.get() + 1));
+                                     isFirstMatch.set(false);
+                                 } else if (nextNewLineIndex.get() != -1 && nextNewLineIndex.get() < matchStart) {
+--- a/rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java
++++ b/rewrite-core/src/main/java/org/openrewrite/text/FindMultiselect.java
+@@ -28,6 +28,7 @@
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.List;
++import java.util.Locale;
+ import java.util.Set;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+@@ -81,9 +82,9 @@
+         Boolean caseSensitive;
+         Boolean multiline;
+         Boolean dotAll;
+-        if (regexOptions != null) {
++        if (Boolean.TRUE.equals(regex) && regexOptions != null) {
+             Set<String> lowerCaseOptions = regexOptions.stream()
+-                    .map(String::toLowerCase)
++                    .map(option -> option.toLowerCase(Locale.ROOT))
+                     .collect(toSet());
+             caseSensitive = lowerCaseOptions.contains("case-sensitive");
+             multiline = lowerCaseOptions.contains("multiline");
+--- a/rewrite-core/src/test/java/org/openrewrite/text/FindTest.java
++++ b/rewrite-core/src/test/java/org/openrewrite/text/FindTest.java
+@@ -361,6 +361,18 @@
+     }
+ 
+     @Test
++    void matchBeginningWithLineFeed() {
++        rewriteRun(
++          spec -> spec.recipe(new Find("\nnext", false, true, null, null, null, null, -1))
++            .dataTable(TextMatches.Row.class, rows -> {
++                assertThat(rows).hasSize(1);
++                assertThat(rows.getFirst().getMatch()).isEqualTo("previous~~>\nnext line");
++            }),
++          text("previous\nnext line", "previous~~>\nnext line")
++        );
++    }
++
++    @Test
+     void sequentialFinds() {
+         rewriteRun(
+           spec -> spec.recipes(
+--- a/rewrite-core/src/test/java/org/openrewrite/text/FindMultiselectTest.java
++++ b/rewrite-core/src/test/java/org/openrewrite/text/FindMultiselectTest.java
+@@ -72,6 +72,54 @@
+     }
+ 
+     @Test
++    void ignoreRegexOptionsForLiteralText() {
++        rewriteRun(
++          spec -> spec.recipe(new FindMultiselect("a.b", false, Set.of("Case-sensitive", "Dot all"), null)),
++          text("A.B and a.b and axb", "~~>A.B and ~~>a.b and axb")
++        );
++    }
++
++    @Test
++    void ignoreRegexOptionsWhenRegexIsOmitted() {
++        rewriteRun(
++          spec -> spec.recipe(new FindMultiselect("text", null, Set.of("Case-sensitive"), null)),
++          text("Text and text", "~~>Text and ~~>text")
++        );
++    }
++
++    @Test
++    void honorUppercaseRegexOptions() {
++        rewriteRun(
++          spec -> spec.recipe(new FindMultiselect("^start", true, Set.of("CASE-SENSITIVE", "MULTILINE"), null)),
++          text("first\nStart\nstart", "first\nStart\n~~>start")
++        );
++    }
++
++    @Test
++    void honorMultilineOption() {
++        rewriteRun(
++          spec -> spec.recipe(new FindMultiselect("^start", true, Set.of("Multiline"), null)),
++          text("first\nStart here", "first\n~~>Start here")
++        );
++    }
++
++    @Test
++    void honorDotAllOption() {
++        rewriteRun(
++          spec -> spec.recipe(new FindMultiselect("a.b", true, Set.of("Dot all"), null)),
++          text("a\nb", "~~>a\nb")
++        );
++    }
++
++    @Test
++    void combineRegexOptions() {
++        rewriteRun(
++          spec -> spec.recipe(new FindMultiselect("^a.b", true, Set.of("Case-sensitive", "Multiline", "Dot all"), null)),
++          text("A\nb\na\nb", "A\nb\n~~>a\nb")
++        );
++    }
++
++    @Test
+     void restrictToFilePattern() {
+         rewriteRun(
+           spec -> spec.recipe(new FindMultiselect("text", null, null, "**/*.md")),
+--- /dev/null
++++ b/rewrite-core/src/test/java/org/openrewrite/text/FindAndReplaceLiteralTest.java
+@@ -0,0 +1,64 @@
++/*
++ * Copyright 2022 the original author or authors.
++ * <p>
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ * <p>
++ * https://www.apache.org/licenses/LICENSE-2.0
++ * <p>
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.openrewrite.text;
++
++import org.jspecify.annotations.Nullable;
++import org.junit.jupiter.api.Test;
++import org.openrewrite.InMemoryExecutionContext;
++import org.openrewrite.SourceFile;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++class FindAndReplaceLiteralTest {
++    @Test
++    void caseSensitiveReplacementKeepsShellVariables() {
++        String value = "echo \"$1 ${HOME}\"";
++        assertEquals(value, apply("token", "token", value, false, true));
++    }
++
++    @Test
++    void defaultReplacementKeepsBackslashesAndDollarSigns() {
++        String value = "C:\\temp\\$1\\";
++        assertEquals(value + " " + value, apply("Token TOKEN", "token", value, null, null));
++    }
++
++    @Test
++    void caseInsensitiveReplacementKeepsTemplateSyntax() {
++        String value = "\\$1 ${setting} \\\\";
++        assertEquals(value, apply("TOKEN", "token", value, false, false));
++    }
++
++    @Test
++    void regexReplacementStillExpandsGroups() {
++        assertEquals("two one", apply("one two", "(one) (two)", "$2 $1", true, true));
++    }
++
++    @Test
++    void literalReplacementCanStillDelete() {
++        FindAndReplace recipe = new FindAndReplace("TOKEN", null, false, null, null, null, null, null);
++        assertEquals("both", print("boTOkENth", recipe));
++    }
++
++    private static String apply(String input, String find, String replacement, @Nullable Boolean regex, @Nullable Boolean sensitive) {
++        return print(input, new FindAndReplace(find, replacement, regex, sensitive, null, null, null, null));
++    }
++
++    private static String print(String input, FindAndReplace recipe) {
++        PlainText source = PlainText.builder().text(input).build();
++        SourceFile changed = (SourceFile) recipe.getVisitor().visitNonNull(source, new InMemoryExecutionContext());
++        return changed.printAll();
++    }
++}

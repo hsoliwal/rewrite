@@ -72,6 +72,54 @@ class FindMultiselectTest implements RewriteTest {
     }
 
     @Test
+    void ignoreRegexOptionsForLiteralText() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("a.b", false, Set.of("Case-sensitive", "Dot all"), null)),
+          text("A.B and a.b and axb", "~~>A.B and ~~>a.b and axb")
+        );
+    }
+
+    @Test
+    void ignoreRegexOptionsWhenRegexIsOmitted() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("text", null, Set.of("Case-sensitive"), null)),
+          text("Text and text", "~~>Text and ~~>text")
+        );
+    }
+
+    @Test
+    void honorUppercaseRegexOptions() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("^start", true, Set.of("CASE-SENSITIVE", "MULTILINE"), null)),
+          text("first\nStart\nstart", "first\nStart\n~~>start")
+        );
+    }
+
+    @Test
+    void honorMultilineOption() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("^start", true, Set.of("Multiline"), null)),
+          text("first\nStart here", "first\n~~>Start here")
+        );
+    }
+
+    @Test
+    void honorDotAllOption() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("a.b", true, Set.of("Dot all"), null)),
+          text("a\nb", "~~>a\nb")
+        );
+    }
+
+    @Test
+    void combineRegexOptions() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("^a.b", true, Set.of("Case-sensitive", "Multiline", "Dot all"), null)),
+          text("A\nb\na\nb", "A\nb\n~~>a\nb")
+        );
+    }
+
+    @Test
     void restrictToFilePattern() {
         rewriteRun(
           spec -> spec.recipe(new FindMultiselect("text", null, null, "**/*.md")),

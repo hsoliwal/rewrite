@@ -361,6 +361,18 @@ class FindTest implements RewriteTest {
     }
 
     @Test
+    void matchBeginningWithLineFeed() {
+        rewriteRun(
+          spec -> spec.recipe(new Find("\nnext", false, true, null, null, null, null, -1))
+            .dataTable(TextMatches.Row.class, rows -> {
+                assertThat(rows).hasSize(1);
+                assertThat(rows.getFirst().getMatch()).isEqualTo("previous~~>\nnext line");
+            }),
+          text("previous\nnext line", "previous~~>\nnext line")
+        );
+    }
+
+    @Test
     void sequentialFinds() {
         rewriteRun(
           spec -> spec.recipes(
