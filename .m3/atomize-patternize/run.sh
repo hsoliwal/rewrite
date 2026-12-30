@@ -21,11 +21,11 @@ printf 'kind\tvalue\nanalysisStatus\tNOT_RUN\n' > "$receipt"
 [[ -f "$inventory" && ! -L "$inventory" ]] || fail "M3_PLAN_INVENTORY_REQUIRED"
 body="$target/source-files.body"
 sorted="$target/source-files.sorted"
-: > "$body"
 
 # Do not accept a partial traversal: process substitution hides find's exit status.
 scan="$(mktemp "$target/source-scan.XXXXXX")"
 # Keep the current status explicit until a complete receipt can be published.
+postflight=''
 receipt_stage=''
 inventory_snapshot=''
 receipt_ready=0
@@ -33,7 +33,8 @@ analysis_status=NOT_RUN
 finish_receipt() {
   local rc=$?
   trap - EXIT
-  rm -f -- "$scan"
+  rm -f -- "$scan" "$body" "$sorted"
+  if [[ -n "$postflight" ]]; then rm -f -- "$postflight"; fi
   if [[ -n "$inventory_snapshot" ]]; then rm -f -- "$inventory_snapshot"; fi
   if [[ -n "$receipt_stage" ]]; then
     if ((receipt_ready)); then
@@ -55,6 +56,7 @@ trap finish_receipt EXIT
 inventory_snapshot="$(mktemp "$target/inventory-snapshot.XXXXXX")"
 cat -- "$inventory" > "$inventory_snapshot" || fail "M3_INVENTORY_READ_FAILED"
 inventory="$inventory_snapshot"
+inventory_digest="$(sha256sum < "$inventory" | awk '{print $1}')"
 # Validate one inventory snapshot before consuming its declarations.
 LC_ALL=C awk -F '\t' '
   NR==1 { if ($0!="kind\tvalue") bad=1; next }
@@ -73,40 +75,46 @@ LC_ALL=C awk -F '\t' '
 ' "$inventory" || fail "M3_INVENTORY_SCHEMA_INVALID"
 [[ "$(awk -F $'\t' '$1=="schema" {print $2}' "$inventory")" == BOOTSTRAP_V1 ]] || fail "M3_INVENTORY_SCHEMA_INVALID"
 
-find "$repo" \
-    \( -type d \( -name .git -o -name .gradle -o -name .idea -o -name .mvn -o -name target -o -name build -o -name out -o -name node_modules -o -name generated-sources -o -name generated-test-sources -o -name vendor -o -name site-packages \) -prune \) -o \
-    \( -type f \( -name '*.java' -o -name pom.xml \) -print0 \) > "$scan" || fail "M3_SOURCE_SCAN_FAILED"
+# Use the same selection, ordering and byte checks before and after analysis.
+snapshot_sources() {
+  local output=$1 file rel kind bytes sha bytes_again sha_again
+  : > "$body"
+  find "$repo" \
+      \( -type d \( -name .git -o -name .gradle -o -name .idea -o -name .mvn -o -name target -o -name build -o -name out -o -name node_modules -o -name generated-sources -o -name generated-test-sources -o -name vendor -o -name site-packages \) -prune \) -o \
+      \( -type f \( -name '*.java' -o -name pom.xml \) -print0 \) > "$scan" || fail "M3_SOURCE_SCAN_FAILED"
 
-while IFS= read -r -d '' file; do
-  case "$file" in
-    "$repo"/*) rel="${file#"$repo"/}" ;;
-    *) fail "M3_SOURCE_PATH_ESCAPE:$file" ;;
-  esac
-  case "$rel" in
-    *$'\n'*|*$'\r'*|*$'\t'*) fail "M3_SOURCE_PATH_CONTROL_CHARACTER" ;;
-  esac
-  [[ -f "$file" && ! -L "$file" ]] || fail "M3_SOURCE_NOT_ORDINARY:$rel"
-  if [[ "${file##*/}" == pom.xml ]]; then
-    kind=POM
-  else
-    kind=JAVA
-  fi
-  bytes="$(wc -c < "$file" | tr -d '[:space:]')"
-  sha="$(sha256sum -- "$file" | awk '{print $1}')"
-  bytes_again="$(wc -c < "$file" | tr -d '[:space:]')"
-  sha_again="$(sha256sum -- "$file" | awk '{print $1}')"
-  [[ "$bytes" == "$bytes_again" && "$sha" == "$sha_again" ]] || \
-    fail "M3_SOURCE_CHANGED_DURING_SCAN:$rel"
-  printf '%s\t%s\t%s\t%s\n' "$kind" "$rel" "$bytes_again" "$sha_again" >> "$body"
-done < "$scan"
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      "$repo"/*) rel="${file#"$repo"/}" ;;
+      *) fail "M3_SOURCE_PATH_ESCAPE:$file" ;;
+    esac
+    case "$rel" in
+      *$'\n'*|*$'\r'*|*$'\t'*) fail "M3_SOURCE_PATH_CONTROL_CHARACTER" ;;
+    esac
+    [[ -f "$file" && ! -L "$file" ]] || fail "M3_SOURCE_NOT_ORDINARY:$rel"
+    if [[ "${file##*/}" == pom.xml ]]; then
+      kind=POM
+    else
+      kind=JAVA
+    fi
+    bytes="$(wc -c < "$file" | tr -d '[:space:]')"
+    sha="$(sha256sum -- "$file" | awk '{print $1}')"
+    bytes_again="$(wc -c < "$file" | tr -d '[:space:]')"
+    sha_again="$(sha256sum -- "$file" | awk '{print $1}')"
+    [[ "$bytes" == "$bytes_again" && "$sha" == "$sha_again" ]] || \
+      fail "M3_SOURCE_CHANGED_DURING_SCAN:$rel"
+    printf '%s\t%s\t%s\t%s\n' "$kind" "$rel" "$bytes_again" "$sha_again" >> "$body"
+  done < "$scan"
 
-LC_ALL=C sort -t $'\t' -k2,2 -k1,1 "$body" > "$sorted"
-{
-  printf 'kind\tpath\tbytes\tsha256\n'
-  cat "$sorted"
-} > "$manifest"
-rm -f -- "$body" "$sorted"
+  LC_ALL=C sort -t $'\t' -k2,2 -k1,1 "$body" > "$sorted"
+  {
+    printf 'kind\tpath\tbytes\tsha256\n'
+    cat "$sorted"
+  } > "$output"
+  rm -f -- "$body" "$sorted"
+}
 
+snapshot_sources "$manifest"
 content_root="$(sha256sum -- "$manifest" | awk '{print $1}')"
 content_files="$(( $(wc -l < "$manifest") - 1 ))"
 expected_content_root="$(awk -F $'\t' '$1=="contentRoot" {print $2}' "$inventory")"
@@ -225,6 +233,26 @@ rewrite() {
     -Drewrite.failOnDryRunResults=false
 }
 
+# A successful tool exit cannot confirm that its inputs are still current.
+finish_analysis() {
+  local current_root
+  postflight="$(mktemp "$target/postflight.XXXXXX")"
+  snapshot_sources "$postflight"
+  current_root="$(sha256sum -- "$postflight" | awk '{print $1}')"
+  [[ "$current_root" == "$content_root" ]] || fail "M3_POSTFLIGHT_CONTENT_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"
+  [[ -f "$manifest" && ! -L "$manifest" ]] ||
+    fail "M3_POSTFLIGHT_MANIFEST_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"
+  cmp -s -- "$postflight" "$manifest" || fail "M3_POSTFLIGHT_MANIFEST_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"
+  # Both files live on disk. Retain the original digest across the Maven calls.
+  [[ -f "$here/inventory.tsv" && ! -L "$here/inventory.tsv" &&
+     -f "$inventory_snapshot" && ! -L "$inventory_snapshot" ]] ||
+    fail "M3_POSTFLIGHT_INVENTORY_DRIFT"
+  [[ "$(sha256sum < "$inventory_snapshot" | awk '{print $1}')" == "$inventory_digest" ]] ||
+    fail "M3_POSTFLIGHT_INVENTORY_DRIFT"
+  cmp -s -- "$inventory_snapshot" "$here/inventory.tsv" || fail "M3_POSTFLIGHT_INVENTORY_DRIFT"
+  analysis_status=PASS
+}
+
 if ((${#pom_rel[@]} > 4096)); then
   fail "MAVEN_POM_LIMIT" 3
 fi
@@ -233,7 +261,7 @@ if ((${#pom_rel[@]})); then
   for rel in "${pom_rel[@]}"; do
     rewrite -N -f "$repo/$rel"
   done
-  analysis_status=PASS
+  finish_analysis
   exit 0
 fi
 
@@ -265,4 +293,4 @@ POM
 for root in "${roots[@]}"; do
   rewrite -f "$pom" "-Dm3.source.root=$repo/$root"
 done
-analysis_status=PASS
+finish_analysis

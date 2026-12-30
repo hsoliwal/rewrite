@@ -73,6 +73,28 @@ rehashed plan is NOT_RUN. The historical inspectedFiles count is not an
 authenticated measurement of current non-Java files; changing those files
 does not invalidate the selected Java/POM content contract.
 
+After all requested Maven invocations succeed, the runner repeats the same
+Java/POM scan once. It checks the selected content against the initial
+digest, the retained manifest against the new scan and the inventory
+against its original snapshot. A failed scan or mismatch records `FAIL`
+and exits nonzero. The postflight scan leaves the initial manifest in
+place. For example, adding a Java file during analysis produces
+`M3_POSTFLIGHT_CONTENT_DRIFT` even if the wrapper exits zero. Inspect
+the change and restore the intended inputs or explicitly rebind them
+before retrying. Changes to the manifest or selected source also keep the
+general diagnostic `M3_SOURCE_CHANGED_DURING_ANALYSIS`. The inventory has a
+separate `M3_POSTFLIGHT_INVENTORY_DRIFT` diagnostic. If Maven fails, its exit
+code takes precedence and the extra scan does not run.
+
+The runner keeps the original inventory digest in memory. Both inventory
+files and the retained manifest must still be regular files with no symbolic
+links at the final check. Comparing two updated copies alone could otherwise
+mistake a changed inventory for the one selected at entry.
+
+This adds one complete scan per successful analysis. The checks compare
+two observations. They cannot detect changes reverted between scans or
+changes made after the last observation.
+
 Generated/build/vendor trees remain excluded. File names containing tab, CR, or LF are refused by
 the generator because this evidence format is deliberately line-oriented and exact.
 
