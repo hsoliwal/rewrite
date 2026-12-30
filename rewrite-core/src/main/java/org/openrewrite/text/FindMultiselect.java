@@ -28,6 +28,7 @@ import org.openrewrite.remote.Remote;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -83,7 +84,7 @@ public class FindMultiselect extends Recipe {
         Boolean dotAll;
         if (Boolean.TRUE.equals(regex) && regexOptions != null) {
             Set<String> lowerCaseOptions = regexOptions.stream()
-                    .map(String::toLowerCase)
+                    .map(option -> option.toLowerCase(Locale.ROOT))
                     .collect(toSet());
             caseSensitive = lowerCaseOptions.contains("case-sensitive");
             multiline = lowerCaseOptions.contains("multiline");
