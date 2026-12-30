@@ -92,6 +92,14 @@ class M3RecipeDiscoveryIndexTest {
                 Arrays.copyOf(receipt.snapshot(), receipt.snapshot().length - 1)));
     }
 
+    @Test void receiptOccurrencesMustFitAnOrderedDescriptorTree() {
+        M3RecipeDiscoveryBoundaryChecks.replay();
+    }
+
+    @Test void tokenlessSearchChecksEveryFacet() {
+        M3RecipeDiscoveryBoundaryChecks.facets();
+    }
+
     @Test void conflictCorruptionAndDepthFailClosed() {
         var original = M3RecipeDiscoveryIndex.capture(id('c'), actual());
         var conflict = M3RecipeDiscoveryIndex.capture(id('c'), actual().withRecipeList(List.of(actual())));

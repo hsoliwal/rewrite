@@ -81,6 +81,16 @@ preconditions or recipe scanning/generation order. Cross-project canonical DAG
 integration and live CPULLM selection, installed product and hosted CI remain
 separate qualification tasks.
 
+A receipt occurrence starts at index zero. Each child ordinal uses canonical
+decimal digits without leading zeroes. Selecting child i requires room for
+that child and its i preceding siblings. Including the root, the path must
+fit the same depth and node limits as the ordered descriptor tree. For
+example, `0.8189.0` fits exactly. The path `0.8190.0` exceeds the limit.
+A plausible address still requires a separate check against the actual tree.
+
+Search validates category and tag text for every query. A nonblank query
+with no lexical tokens returns no results after those checks.
+
 Run the existing crate:
 
 ```sh
