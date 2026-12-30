@@ -401,5 +401,44 @@ class ScanFailure(unittest.TestCase):
         self.assert_status("FAIL")
 
 
+    def assert_manifest_digests(self):
+        manifest = self.target / "source-files.tsv"
+        for row in manifest.read_text().splitlines()[1:]:
+            kind, rel, size, digest = row.split("\t")
+            data = (self.root / rel).read_bytes()
+            print(f"scope={kind} boundary=verify-digest expected={hashlib.sha256(data).hexdigest()} observed={digest}")
+            self.assertEqual(str(len(data)), size)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+        inventory = dict(line.split("\t") for line in self.inventory.read_text().splitlines()[1:]
+                         if not line.startswith(("pom\t", "javaRoot\t")))
+        self.assertEqual(hashlib.sha256(manifest.read_bytes()).hexdigest(), inventory["contentRoot"])
+
+    def test_backslash_in_module_path_keeps_canonical_source_digests(self):
+        module = self.root / "module\\literal"
+        module.mkdir()
+        (module / "pom.xml").write_text("<project/>")
+        (module / "Main.java").write_text("class Main {}")
+        calls = self.java_setup()
+        self.assert_manifest_digests()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_manifest_digests()
+        self.assert_status("PASS")
+        self.assertTrue(calls.exists())
+
+    def test_backslash_in_repository_path_keeps_canonical_manifest_root(self):
+        renamed = self.root.with_name("repo\\literal")
+        self.root.rename(renamed)
+        self.root = renamed
+        self.scripts = self.root / ".m3/atomize-patternize"
+        self.target = self.root / ".m3/target/atomize-patternize"
+        self.inventory = self.scripts / "inventory.tsv"
+        self.receipt = self.target / "execution-receipt.tsv"
+        calls = self.java_setup()
+        self.assert_manifest_digests()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_manifest_digests()
+        self.assert_status("PASS")
+        self.assertTrue(calls.exists())
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

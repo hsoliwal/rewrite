@@ -98,9 +98,9 @@ snapshot_sources() {
       kind=JAVA
     fi
     bytes="$(wc -c < "$file" | tr -d '[:space:]')"
-    sha="$(sha256sum -- "$file" | awk '{print $1}')"
+    sha="$(sha256sum < "$file" | awk '{print $1}')"
     bytes_again="$(wc -c < "$file" | tr -d '[:space:]')"
-    sha_again="$(sha256sum -- "$file" | awk '{print $1}')"
+    sha_again="$(sha256sum < "$file" | awk '{print $1}')"
     [[ "$bytes" == "$bytes_again" && "$sha" == "$sha_again" ]] || \
       fail "M3_SOURCE_CHANGED_DURING_SCAN:$rel"
     printf '%s\t%s\t%s\t%s\n' "$kind" "$rel" "$bytes_again" "$sha_again" >> "$body"
@@ -115,7 +115,7 @@ snapshot_sources() {
 }
 
 snapshot_sources "$manifest"
-content_root="$(sha256sum -- "$manifest" | awk '{print $1}')"
+content_root="$(sha256sum < "$manifest" | awk '{print $1}')"
 content_files="$(( $(wc -l < "$manifest") - 1 ))"
 expected_content_root="$(awk -F $'\t' '$1=="contentRoot" {print $2}' "$inventory")"
 expected_content_files="$(awk -F $'\t' '$1=="contentFiles" {print $2}' "$inventory")"
@@ -238,7 +238,7 @@ finish_analysis() {
   local current_root
   postflight="$(mktemp "$target/postflight.XXXXXX")"
   snapshot_sources "$postflight"
-  current_root="$(sha256sum -- "$postflight" | awk '{print $1}')"
+  current_root="$(sha256sum < "$postflight" | awk '{print $1}')"
   [[ "$current_root" == "$content_root" ]] || fail "M3_POSTFLIGHT_CONTENT_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"
   [[ -f "$manifest" && ! -L "$manifest" ]] ||
     fail "M3_POSTFLIGHT_MANIFEST_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"

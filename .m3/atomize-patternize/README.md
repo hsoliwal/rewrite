@@ -98,6 +98,11 @@ changes made after the last observation.
 Generated/build/vendor trees remain excluded. File names containing tab, CR, or LF are refused by
 the generator because this evidence format is deliberately line-oriented and exact.
 
+On filesystems that accept literal backslashes in paths, SHA-256 fields contain only
+the 64 lowercase hexadecimal digits of the file bytes, never filename-escaping
+markers from a hash utility. Older inventories bound to escaped digest rows must
+be explicitly rebound; ordinary-path inventory and receipt bytes are unchanged.
+
 ## Prerequisite
 
 Install the matching `com.synexia:synexia-openrewrite-recipes` artifact into the Maven repository
