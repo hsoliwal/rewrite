@@ -783,6 +783,51 @@ class ScanFailure(unittest.TestCase):
         self.assertFalse(list(self.target.glob("envelope-stage.*")))
 
 
+    def check_completed_receipt(self, action, *, reactor=True, exit_code=0):
+        """Compare the completed receipt with its unperturbed replay."""
+        self.java_setup(reactor=reactor, exit_code=exit_code)
+        self.assertEqual(exit_code, self.invoke("run.sh").returncode)
+        expected = self.receipt.read_bytes()
+        self.receipt.chmod(0o640)
+        wrapper = self.root / "mvnw"
+        wrapper.write_text('#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\n'
+                           'for f in .m3/target/atomize-patternize/execution-receipt.??????; do\n'
+                           '  [ -f "$f" ] || continue\n  ' + action + '\ndone\n'
+                           f'exit {exit_code}\n')
+        result = self.invoke("run.sh")
+        print(f"boundary=publish exit={result.returncode} reactor={reactor} "
+              f"expectedBytes={len(expected)} observedBytes={self.receipt.stat().st_size}")
+        self.assertEqual(exit_code, result.returncode)
+        self.assert_status("FAIL" if exit_code else "PASS")
+        self.assertEqual(expected, self.receipt.read_bytes())
+        self.assertEqual(0o640, self.receipt.stat().st_mode & 0o777)
+        self.assertFalse(list(self.target.glob("execution-receipt.??????")))
+
+    def test_terminal_cleanup_keeps_reactor_binding(self):
+        self.check_completed_receipt('rm -f -- "$f"')
+
+    def test_terminal_cleanup_keeps_external_binding(self):
+        self.check_completed_receipt(': > "$f"', reactor=False)
+
+    def test_terminal_wrapper_status_cannot_replace_owner(self):
+        self.check_completed_receipt('printf "analysisStatus\\tFAIL\\n" >> "$f"')
+
+    def test_terminal_cleanup_keeps_failed_command_evidence(self):
+        self.check_completed_receipt('rm -f -- "$f"', exit_code=19)
+
+    def test_terminal_relative_scripts_use_local_directory(self):
+        shadow = Path(self.temp.name) / "other"
+        relative = self.scripts.relative_to(self.root)
+        (shadow / relative).mkdir(parents=True)
+        self.env["CDPATH"] = str(shadow)
+        for entry in ("bootstrap.sh", "run.sh"):
+            result = subprocess.run(["bash", str(relative / entry)], cwd=self.root,
+                                    env=self.env, capture_output=True, text=True, check=False)
+            print(f"boundary={entry} cdpath=shadow exit={result.returncode}")
+            self.assertEqual(0, result.returncode, result.stderr)
+        self.assert_status("NO_JAVA_SOURCE_ROOTS")
+        self.assertEqual([], list((shadow / relative).iterdir()))
+
     def test_inventory_destination_directory_refused(self):
         self.inventory.mkdir()
         self.env["SYNEXIA_REBIND_INVENTORY"] = "1"

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve the documented relative command in this checkout, even with CDPATH.
+here="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 target="$repo/.m3/target/atomize-patternize"
 inventory="$here/inventory.tsv"

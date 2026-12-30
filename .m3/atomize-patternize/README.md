@@ -78,6 +78,13 @@ the selected recipe starts it remains `NOT_RUN`; after a nonzero recipe
 invocation it records `FAIL` while preserving the command's exit status;
 successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
 The reset and completed receipt are staged and renamed in the same directory.
+The runner retains the verified TSV rows and initial mode in the shell
+until the final publication step. Build cleanup of intermediate files
+cannot leave a status-only result or append a second status to that result.
+Capturing the mode uses GNU `stat -c`. Writers outside the cooperative
+lock can still change the published artifacts. A complete receipt describes
+the invocation and does not independently certify recipe behavior.
+
 Reset preserves ordinary permission bits (or the initial umask), refuses a
 symbolic link or nonordinary receipt with `M3_RECEIPT_NOT_ORDINARY` and refuses
 a failed reset with `M3_RECEIPT_RESET_FAILED` before other shared writes. A failed
@@ -172,6 +179,9 @@ traversal, stale receipt, healthy replay, all four contention pairings, process-
 ```sh
 bash .m3/atomize-patternize/run.sh
 ```
+
+Both scripts resolve relative paths from the invoking directory.
+An inherited `CDPATH` remains available to the caller.
 
 Existing Maven reactors are used directly. Repositories without Maven build files use a temporary
 POM under `.m3/target/atomize-patternize/` and the Java roots from the verified source manifest.
