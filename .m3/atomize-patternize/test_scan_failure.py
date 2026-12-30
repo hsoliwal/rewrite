@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the actual shell entry points with temporary isolated repositories."""
 import os
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -181,6 +182,77 @@ class ScanFailure(unittest.TestCase):
         wrapper.write_text("#!/bin/sh\nexit 23\n")
         self.assertEqual(23, self.invoke("run.sh").returncode)
         self.assert_status("FAIL")
+
+
+    def alter_inventory(self, field, value, *, rehash=False, duplicate=False):
+        rows = [line.split("\t", 1) for line in self.inventory.read_text().splitlines()]
+        if duplicate:
+            rows.append([field, value])
+        else:
+            for row in rows:
+                if row[0] == field:
+                    row[1] = value
+        if rehash:
+            single = dict(rows)
+            plan = "\n".join(["M3-REPOSITORY-ATOM-PATTERN-BOOTSTRAP/1", single["mode"],
+                              "\x1f".join(v for k, v in rows if k == "pom"),
+                              "\x1f".join(v for k, v in rows if k == "javaRoot"),
+                              single["inspectedFiles"]])
+            root = hashlib.sha256(plan.encode()).hexdigest()
+            if field == "root":
+                root = value
+            for row in rows:
+                if row[0] == "root":
+                    row[1] = root
+                elif row[0] == "boundRoot":
+                    row[1] = hashlib.sha256("\n".join([
+                        "M3-REPOSITORY-ATOM-PATTERN-BOOTSTRAP-BOUND/1",
+                        root, single["contentRoot"]]).encode()).hexdigest()
+        self.inventory.write_text("".join("\t".join(row) + "\n" for row in rows))
+
+    def assert_inventory_refused(self, result, calls):
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("M3_", result.stderr)
+        self.assert_status("NOT_RUN")
+        self.assertFalse(calls.exists())
+
+    def test_forged_bound_root_is_refused_before_recipe(self):
+        calls = self.java_setup()
+        self.alter_inventory("boundRoot", "0" * 64)
+        self.assert_inventory_refused(self.invoke("run.sh"), calls)
+
+    def test_forged_plan_root_with_consistent_bound_is_refused(self):
+        calls = self.java_setup()
+        self.alter_inventory("root", "0" * 64, rehash=True)
+        self.assert_inventory_refused(self.invoke("run.sh"), calls)
+
+    def test_resealed_wrong_pom_roster_is_refused(self):
+        calls = self.java_setup()
+        self.alter_inventory("pom", "unrelated/pom.xml", rehash=True)
+        self.assert_inventory_refused(self.invoke("run.sh"), calls)
+
+    def test_resealed_wrong_java_root_roster_is_refused(self):
+        calls = self.java_setup()
+        self.alter_inventory("javaRoot", "unrelated", rehash=True)
+        self.assert_inventory_refused(self.invoke("run.sh"), calls)
+
+    def test_wrong_java_count_is_refused(self):
+        calls = self.java_setup()
+        self.alter_inventory("javaFiles", "7")
+        self.assert_inventory_refused(self.invoke("run.sh"), calls)
+
+    def test_duplicate_schema_is_refused(self):
+        calls = self.java_setup()
+        self.alter_inventory("schema", "BOOTSTRAP_V1", duplicate=True)
+        self.assert_inventory_refused(self.invoke("run.sh"), calls)
+
+    def test_non_java_changes_still_preserve_content_bound_contract(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        first = self.receipt.read_bytes()
+        (self.root / "docs.txt").write_text("out of scope")
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assertEqual(first, self.receipt.read_bytes())
 
 
 if __name__ == "__main__":

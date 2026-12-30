@@ -27,12 +27,14 @@ sorted="$target/source-files.sorted"
 scan="$(mktemp "$target/source-scan.XXXXXX")"
 # Keep the current status explicit until a complete receipt can be published.
 receipt_stage=''
+inventory_snapshot=''
 receipt_ready=0
 analysis_status=NOT_RUN
 finish_receipt() {
   local rc=$?
   trap - EXIT
   rm -f -- "$scan"
+  if [[ -n "$inventory_snapshot" ]]; then rm -f -- "$inventory_snapshot"; fi
   if [[ -n "$receipt_stage" ]]; then
     if ((receipt_ready)); then
       if ((rc != 0)) && [[ "$analysis_status" != NOT_RUN ]]; then
@@ -50,6 +52,27 @@ finish_receipt() {
   exit "$rc"
 }
 trap finish_receipt EXIT
+inventory_snapshot="$(mktemp "$target/inventory-snapshot.XXXXXX")"
+cat -- "$inventory" > "$inventory_snapshot" || fail "M3_INVENTORY_READ_FAILED"
+inventory="$inventory_snapshot"
+# Validate one inventory snapshot before consuming its declarations.
+LC_ALL=C awk -F '\t' '
+  NR==1 { if ($0!="kind\tvalue") bad=1; next }
+  NF!=2 || $2=="" { bad=1; next }
+  $1 ~ /^(schema|mode|root|inspectedFiles|contentRoot|boundRoot|contentFiles|javaFiles|pomFiles)$/ {
+    if (++seen[$1]!=1) bad=1
+    next
+  }
+  $1=="pom" || $1=="javaRoot" { next }
+  { bad=1 }
+  END {
+    split("schema mode root inspectedFiles contentRoot boundRoot contentFiles javaFiles pomFiles", required, " ")
+    for (i in required) if (seen[required[i]]!=1) bad=1
+    exit (bad ? 1 : 0)
+  }
+' "$inventory" || fail "M3_INVENTORY_SCHEMA_INVALID"
+[[ "$(awk -F $'\t' '$1=="schema" {print $2}' "$inventory")" == BOOTSTRAP_V1 ]] || fail "M3_INVENTORY_SCHEMA_INVALID"
+
 find "$repo" \
     \( -type d \( -name .git -o -name .gradle -o -name .idea -o -name .mvn -o -name target -o -name build -o -name out -o -name node_modules -o -name generated-sources -o -name generated-test-sources -o -name vendor -o -name site-packages \) -prune \) -o \
     \( -type f \( -name '*.java' -o -name pom.xml \) -print0 \) > "$scan" || fail "M3_SOURCE_SCAN_FAILED"
@@ -94,7 +117,35 @@ expected_mode="$(awk -F $'\t' '$1=="mode" {print $2}' "$inventory")"
 [[ "$content_root" == "$expected_content_root" ]] || fail "M3_SOURCE_CONTENT_DRIFT expected=$expected_content_root actual=$content_root"
 [[ "$content_files" == "$expected_content_files" ]] || fail "M3_SOURCE_FILE_SET_DRIFT expected=$expected_content_files actual=$content_files"
 
-mapfile -t pom_rel < <(awk -F $'\t' 'NR>1 && $1=="POM" {print $2}' "$manifest")
+# Materialize the manifest roster once for both root checks and invocation.
+pom_values="$(awk -F $'\t' 'NR>1 && $1=="POM" {print $2}' "$manifest")"
+java_values="$(awk -F $'\t' 'NR>1 && $1=="JAVA" {print $2}' "$manifest")"
+root_values="$(
+  while IFS= read -r rel; do
+    [[ -n "$rel" ]] || continue
+    case "$rel" in
+      src/main/java/*) root='src/main/java' ;;
+      */src/main/java/*) root="${rel%%/src/main/java/*}/src/main/java" ;;
+      src/test/java/*) root='src/test/java' ;;
+      */src/test/java/*) root="${rel%%/src/test/java/*}/src/test/java" ;;
+      src/it/java/*) root='src/it/java' ;;
+      */src/it/java/*) root="${rel%%/src/it/java/*}/src/it/java" ;;
+      src/integrationTest/java/*) root='src/integrationTest/java' ;;
+      */src/integrationTest/java/*) root="${rel%%/src/integrationTest/java/*}/src/integrationTest/java" ;;
+      *) root="$(dirname "$rel")" ;;
+    esac
+    printf '%s\n' "$root"
+  done <<< "$java_values" | LC_ALL=C sort -u
+)"
+pom_rel=()
+roots=()
+while IFS= read -r rel; do
+  if [[ -n "$rel" ]]; then pom_rel+=("$rel"); fi
+done <<< "$pom_values"
+while IFS= read -r root; do
+  if [[ -n "$root" ]]; then roots+=("$root"); fi
+done <<< "$root_values"
+
 java_files="$(awk -F $'\t' 'NR>1 && $1=="JAVA" {n++} END {print n+0}' "$manifest")"
 if ((java_files == 0)); then
   mode=NO_JAVA_SOURCE_ROOTS
@@ -104,6 +155,32 @@ else
   mode=EXTERNAL_ENVELOPE
 fi
 [[ "$mode" == "$expected_mode" ]] || fail "M3_PLAN_MODE_DRIFT expected=$expected_mode actual=$mode"
+[[ "$java_files" == "$(awk -F $'\t' '$1=="javaFiles" {print $2}' "$inventory")" &&
+   "${#pom_rel[@]}" == "$(awk -F $'\t' '$1=="pomFiles" {print $2}' "$inventory")" ]] ||
+  fail "M3_PLAN_COUNT_DRIFT"
+[[ "$pom_values" == "$(awk -F $'\t' '$1=="pom" {print $2}' "$inventory")" &&
+   "$root_values" == "$(awk -F $'\t' '$1=="javaRoot" {print $2}' "$inventory")" ]] ||
+  fail "M3_PLAN_ROSTER_DRIFT"
+
+# Bootstrap inspectedFiles is historical, not a live non-Java file count.
+inspected_files="$(awk -F $'\t' '$1=="inspectedFiles" {print $2}' "$inventory")"
+[[ "$inspected_files" =~ ^(0|[1-9][0-9]{0,17})$ ]] && ((inspected_files >= content_files)) ||
+  fail "M3_INSPECTED_COUNT_INVALID"
+pom_join="${pom_values//$'\n'/$'\037'}"
+root_join="${root_values//$'\n'/$'\037'}"
+# Recompute the exact existing versioned bootstrap format.
+plan_root="$(
+  printf '%s\n%s\n%s\n%s\n%s' 'M3-REPOSITORY-ATOM-PATTERN-BOOTSTRAP/1' "$mode" "$pom_join" "$root_join" "$inspected_files" |
+  sha256sum | awk '{print $1}'
+)"
+bound_root="$(
+  printf '%s\n%s\n%s' 'M3-REPOSITORY-ATOM-PATTERN-BOOTSTRAP-BOUND/1' "$plan_root" "$content_root" |
+  sha256sum | awk '{print $1}'
+)"
+[[ "$plan_root" == "$(awk -F $'\t' '$1=="root" {print $2}' "$inventory")" ]] ||
+  fail "M3_PLAN_ROOT_DRIFT"
+[[ "$bound_root" == "$(awk -F $'\t' '$1=="boundRoot" {print $2}' "$inventory")" ]] ||
+  fail "M3_BOUND_ROOT_DRIFT"
 
 receipt_stage="$(mktemp "$target/execution-receipt.XXXXXX")"
 chmod --reference="$receipt" "$receipt_stage"
@@ -112,8 +189,8 @@ chmod --reference="$receipt" "$receipt_stage"
   printf 'mode\t%s\n' "$mode"
   printf 'contentRoot\t%s\n' "$content_root"
   printf 'contentFiles\t%s\n' "$content_files"
-  printf 'inventoryRoot\t%s\n' "$(awk -F $'\t' '$1=="root" {print $2}' "$inventory")"
-  printf 'boundRoot\t%s\n' "$(awk -F $'\t' '$1=="boundRoot" {print $2}' "$inventory")"
+  printf 'inventoryRoot\t%s\n' "$plan_root"
+  printf 'boundRoot\t%s\n' "$bound_root"
   printf 'recipe\t%s\n' "$recipe"
 } > "$receipt_stage"
 receipt_ready=1
@@ -159,25 +236,6 @@ if ((${#pom_rel[@]})); then
   analysis_status=PASS
   exit 0
 fi
-
-roots_file="$target/java-roots.txt"
-: > "$roots_file"
-while IFS= read -r rel; do
-  case "$rel" in
-    src/main/java/*) root='src/main/java' ;;
-    */src/main/java/*) root="${rel%%/src/main/java/*}/src/main/java" ;;
-    src/test/java/*) root='src/test/java' ;;
-    */src/test/java/*) root="${rel%%/src/test/java/*}/src/test/java" ;;
-    src/it/java/*) root='src/it/java' ;;
-    */src/it/java/*) root="${rel%%/src/it/java/*}/src/it/java" ;;
-    src/integrationTest/java/*) root='src/integrationTest/java' ;;
-    */src/integrationTest/java/*) root="${rel%%/src/integrationTest/java/*}/src/integrationTest/java" ;;
-    *) root="$(dirname "$rel")" ;;
-  esac
-  printf '%s\n' "$root" >> "$roots_file"
-done < <(awk -F $'\t' 'NR>1 && $1=="JAVA" {print $2}' "$manifest")
-mapfile -t roots < <(LC_ALL=C sort -u "$roots_file")
-rm -f -- "$roots_file"
 
 if ((${#roots[@]} == 0)); then
   fail "NO_JAVA_SOURCE_ROOTS"
