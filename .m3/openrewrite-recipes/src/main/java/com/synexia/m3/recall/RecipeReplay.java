@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.function.Function;
 import com.synexia.m3.bootstrap.M3RecipeDiscoveryIndex;
 import org.openrewrite.InMemoryExecutionContext;
+import org.openrewrite.PrintOutputCapture;
 import org.openrewrite.Recipe;
 import org.openrewrite.SourceFile;
 import org.openrewrite.config.CompositeRecipe;
@@ -17,6 +18,9 @@ import org.openrewrite.tree.ParseError;
 /** In-memory check of a pinned single-source plan. Host factories must be pure and validate all options. */
 public final class RecipeReplay {
     private static final System.Logger LOG = System.getLogger(RecipeReplay.class.getName());
+    // OpenRewrite defaults these three marker-printer hooks to empty output.
+    private static final PrintOutputCapture.MarkerPrinter NO_MARKERS =
+            new PrintOutputCapture.MarkerPrinter() { };
 
     @FunctionalInterface
     public interface Factory {
@@ -42,22 +46,25 @@ public final class RecipeReplay {
     }
 
     /**
-     * Check a plan whose contract requires every occurrence to change printed bytes.
-     * Keep one ordered source, reparse after each edit and test each occurrence again
+     * Check a plan whose contract requires every occurrence to change source bytes.
+     * Diagnostic markers are not source bytes. Keep one ordered source, reparse each edit
+     * without diagnostic rendering and test each occurrence again
      * against the final source. Use check for recipes with optional or marker-only steps.
      */
     public String checkEach(RecipePlan plan, String currentContext, String input,
                             Function<String, SourceFile> parser) {
         admit(plan, currentContext, input);
         SourceFile current = parse(parser, input);
+        requireSourceText(current, input);
         String text = input;
         for (RecipePlan.Step step : plan.steps()) {
             LOG.log(System.Logger.Level.DEBUG, "required edit id={0} pass=apply", step.id());
-            String next = run(bind(step), current, false);
+            String next = run(bind(step), current, false, true);
             if (text.equals(next)) {
                 throw new IllegalStateException("Step did not change printed source: " + step.id());
             }
             current = fresh(parser, next, current);
+            requireSourceText(current, next);
             text = next;
         }
         requireOutput(plan, text);
@@ -127,12 +134,26 @@ public final class RecipeReplay {
         return recipe;
     }
 
+    private static String sourceText(SourceFile source) {
+        return source.printAll(new PrintOutputCapture<>(null, NO_MARKERS));
+    }
+
+    private static void requireSourceText(SourceFile source, String expected) {
+        if (!sourceText(source).equals(expected)) {
+            throw new IllegalArgumentException("Expected lossless source text without diagnostic markers");
+        }
+    }
+
     private static String run(Recipe recipe, SourceFile source, boolean verify) {
+        return run(recipe, source, verify, false);
+    }
+
+    private static String run(Recipe recipe, SourceFile source, boolean verify, boolean sourceOnly) {
         var context = new InMemoryExecutionContext(error -> { throw new IllegalStateException(error); });
         var changes = recipe
                 .run(new InMemoryLargeSourceSet(List.of(source)), context, 1)
                 .getChangeset().getAllResults();
-        if (changes.isEmpty()) return source.printAll();
+        if (changes.isEmpty()) return sourceOnly ? sourceText(source) : source.printAll();
         if (verify) throw new IllegalStateException("Plan has no fixed point after one pass");
         if (changes.size() != 1 || changes.getFirst().getBefore() == null) {
             throw new IllegalStateException("Unexpected source set change");
@@ -142,6 +163,6 @@ public final class RecipeReplay {
                 || !source.getSourcePath().equals(after.getSourcePath())) {
             throw new IllegalStateException("Deleted, replaced or moved source");
         }
-        return after.printAll();
+        return sourceOnly ? sourceText(after) : after.printAll();
     }
 }

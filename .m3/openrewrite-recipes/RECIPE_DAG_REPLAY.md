@@ -95,13 +95,17 @@ fixed points and negative cases. This addition builds on fork PR #34.
 
 ## Required edits
 
-Choose `RecipeReplay.checkEach` when every recorded occurrence promises a
-visible edit. A type rename can succeed while a stale method matcher does
+Choose `RecipeReplay.checkEach` when every recorded occurrence promises an
+actual source-text edit (not merely rendered diagnostic markers). A type rename can succeed while a stale method matcher does
 nothing. A final digest of that partial change alone cannot distinguish
 this failure. The strict runner rejects it and reports the occurrence ID.
-It reparses after each edit for fresh attribution, checks the final bytes,
-then requires every step to abstain on the final source. The host must bind
-this policy into its provider revision when caching results.
+It prints edits using the existing OpenRewrite marker-suppressed printer, preserving
+real source bytes including literal marker-like text. It refuses a marker-only step,
+reparses only source text after each edit for fresh attribution, checks the final
+source digest, then requires every step to abstain on the final source. It also
+refuses parser output where diagnostic rendering masquerades as input text.
+The host must bind this revised policy into its provider revision when caching
+results; a prior rendered-marker digest is not a strict source-edit receipt.
 
 Use `check` for composite semantics such as conditional steps or markers
 shared within a pass. It continues to validate the final result as a whole.

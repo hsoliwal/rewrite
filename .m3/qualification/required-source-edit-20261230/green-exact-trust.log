@@ -1,0 +1,58 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------< com.synexia.m3.bootstrap:m3-recipe-first-bootstrap >---------
+[INFO] Building m3-recipe-first-bootstrap 1.0.0-SNAPSHOT
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ m3-recipe-first-bootstrap ---
+[INFO] skip non existing resourceDirectory <WORKSPACE>/candidate/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ m3-recipe-first-bootstrap ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 6 source files with javac [debug release 21] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ m3-recipe-first-bootstrap ---
+[INFO] Copying 2 resources from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ m3-recipe-first-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 11 source files with javac [debug release 21] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ m3-recipe-first-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.synexia.m3.recall.RequiredEditsTest
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.910 s -- in com.synexia.m3.recall.RequiredEditsTest
+[INFO] Running com.synexia.m3.recall.RecipeIndexTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.117 s -- in com.synexia.m3.recall.RecipeIndexTest
+[INFO] Running com.synexia.m3.recall.RecipeReplayTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.070 s -- in com.synexia.m3.recall.RecipeReplayTest
+[INFO] Running com.synexia.m3.recall.RequiredSourceEditTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.209 s -- in com.synexia.m3.recall.RequiredSourceEditTest
+[INFO] Running com.synexia.m3.bootstrap.RecipeMemoryTest
+recipe-memory checks=37 fixtureSnapshot=eea8f31750b108f3d22992321330f305dcc459d0f0f713a6cbda6ef33b7fd012
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.827 s -- in com.synexia.m3.bootstrap.RecipeMemoryTest
+[INFO] Running com.synexia.m3.bootstrap.M3RecipeDiscoveryIndexTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.266 s -- in com.synexia.m3.bootstrap.M3RecipeDiscoveryIndexTest
+[INFO] Running com.synexia.m3.bootstrap.M3BootstrapInventoryRecipeTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in com.synexia.m3.bootstrap.M3BootstrapInventoryRecipeTest
+[INFO] Running com.synexia.m3.bootstrap.M3CanonicalSharedBootstrap20261018Test
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.210 s -- in com.synexia.m3.bootstrap.M3CanonicalSharedBootstrap20261018Test
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 34, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  17.813 s
+[INFO] Finished at: 2026-12-30T20:01:08+05:30
+[INFO] ------------------------------------------------------------------------
