@@ -15,8 +15,11 @@ fail() {
   exit "${2:-4}"
 }
 
+# Acquire before any shared writer, including initialization of the receipt.
+source "$here/attempt-lock.sh"
+acquire_attempt_lock "$here"
 mkdir -p "$target"
-# The receipt describes this invocation, never a previous successful run.
+# The receipt describes this admitted invocation, never a previous successful run.
 printf 'kind\tvalue\nanalysisStatus\tNOT_RUN\n' > "$receipt"
 [[ -f "$inventory" && ! -L "$inventory" ]] || fail "M3_PLAN_INVENTORY_REQUIRED"
 body="$target/source-files.body"
