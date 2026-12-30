@@ -64,6 +64,19 @@ successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
 The completed receipt is staged and renamed only after status is attached.
 This is a single-invocation contract, not a concurrency/locking guarantee.
 
+Before publishing `PASS`, the runner scans ordinary Java and POM inputs
+again after the last successful Maven call. It compares that snapshot with
+the preflight manifest and its bound digest. A changed file, addition or
+removal yields `M3_SOURCE_CHANGED_DURING_ANALYSIS` and a `FAIL` receipt.
+A failed final traversal also yields `FAIL`. The original manifest remains
+available for diagnosis. If Maven itself fails, its exit status takes
+precedence and the runner skips this extra scan.
+
+This adds one scan per successful Java analysis, irrespective of the number
+of POMs or external roots. Changes reverted between observations are invisible.
+Excluded build outputs and non-Java files other than POMs remain outside
+the comparison.
+
 The runner reads one inventory snapshot, validates its exact BOOTSTRAP_V1
 record roster and independently recomputes the structural and bound roots
 from the verified Java/POM manifest and historical inspectedFiles count.

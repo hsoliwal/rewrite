@@ -254,6 +254,61 @@ class ScanFailure(unittest.TestCase):
         self.assertEqual(0, self.invoke("run.sh").returncode)
         self.assertEqual(first, self.receipt.read_bytes())
 
+    def during_analysis(self, action, *, reactor=True):
+        """WHAT: Observe the last selected snapshot when a wrapper acts.
+        HOW: Run a fixed fixture action after preflight, then check custody.
+        WHY: The published receipt must describe the original manifest.
+        """
+        calls = self.java_setup(reactor=reactor)
+        expected = (self.target / "source-files.tsv").read_bytes()
+        (self.root / "mvnw").write_text(
+            '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\n'
+            'echo invoked >> "$M3_TEST_CALLS"\n' + action + '\n')
+        result = self.invoke("run.sh")
+        self.assertEqual("invoked\n", calls.read_text())
+        self.assertEqual(expected, (self.target / "source-files.tsv").read_bytes())
+        self.assertFalse(list(self.target.glob("source-recheck.*")))
+        return result
+
+    def test_reactor_rejects_same_size_source_edit(self):
+        result = self.during_analysis("printf 'class Next {}' > Main.java")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_SOURCE_CHANGED_DURING_ANALYSIS", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_external_envelope_rejects_new_source(self):
+        result = self.during_analysis("printf 'class New {}' > New.java", reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_SOURCE_CHANGED_DURING_ANALYSIS", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_reactor_rejects_removed_pom(self):
+        result = self.during_analysis("rm pom.xml")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_SOURCE_CHANGED_DURING_ANALYSIS", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_failed_final_scan_never_publishes_pass(self):
+        self.env["M3_TEST_FIND"] = shutil.which("find")
+        finder = self.bin / "find"
+        finder.write_text('#!/bin/sh\n[ ! -e "$1/after-analysis" ] || exit 1\n'
+                          'exec "$M3_TEST_FIND" "$@"\n')
+        finder.chmod(0o755)
+        result = self.during_analysis("touch after-analysis")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_SOURCE_SCAN_FAILED", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_maven_failure_precedes_recheck(self):
+        result = self.during_analysis("rm Main.java\nexit 25")
+        self.assertEqual(25, result.returncode)
+        self.assert_status("FAIL")
+
+    def test_ignored_outputs_still_allow_pass(self):
+        result = self.during_analysis("mkdir target\ntouch target/Generated.java docs.txt")
+        self.assertEqual(0, result.returncode)
+        self.assert_status("PASS")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
