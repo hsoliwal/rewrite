@@ -171,3 +171,15 @@ POM under `.m3/target/atomize-patternize/` and the Java roots from the verified 
 OpenRewrite DataTables are analysis evidence only. Any content drift, parse/dependency/build
 failure, or recipe failure is explicit residue to resolve; it is not permission to copy or mutate
 donor source.
+
+### Generated Maven input
+
+In external-envelope mode, the generated POM is a build input even though it
+lives under the excluded target tree. The runner stages the template beside
+the destination and retains its SHA-256 digest. It refuses a pre-existing
+nonordinary POM before invoking Maven. Each root requires the expected POM
+before invocation and after a zero exit. A changed or missing POM produces
+`M3_ENVELOPE_POM_DRIFT`, prevents the next root from running and withholds
+`PASS`. Maven failures keep their original exit status. Restore an ordinary
+destination and rerun. As with the source checks, an edit restored between
+observations can escape detection. No repository-wide target scan is added.
