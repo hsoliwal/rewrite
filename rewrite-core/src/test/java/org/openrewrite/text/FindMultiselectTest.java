@@ -88,6 +88,14 @@ class FindMultiselectTest implements RewriteTest {
     }
 
     @Test
+    void honorUppercaseRegexOptions() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("^start", true, Set.of("CASE-SENSITIVE", "MULTILINE"), null)),
+          text("first\nStart\nstart", "first\nStart\n~~>start")
+        );
+    }
+
+    @Test
     void honorMultilineOption() {
         rewriteRun(
           spec -> spec.recipe(new FindMultiselect("^start", true, Set.of("Multiline"), null)),
