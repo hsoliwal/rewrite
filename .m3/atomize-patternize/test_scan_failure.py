@@ -783,5 +783,54 @@ class ScanFailure(unittest.TestCase):
         self.assertFalse(list(self.target.glob("envelope-stage.*")))
 
 
+    def test_inventory_destination_directory_refused(self):
+        self.inventory.mkdir()
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_INVENTORY_NOT_ORDINARY", result.stderr)
+        self.assertNotIn("BOOTSTRAP_PASS", result.stdout)
+        self.assertEqual([], list(self.inventory.iterdir()))
+
+    def test_inventory_destination_dangling_link_refused(self):
+        self.inventory.symlink_to("unbound")
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertTrue(self.inventory.is_symlink())
+        self.assertFalse((self.scripts / "unbound").exists())
+
+    def test_inventory_destination_legacy_stage_left_alone(self):
+        self.target.mkdir(parents=True)
+        legacy = self.target / "inventory.tsv.new"
+        retained = self.target / "older"
+        retained.write_text("retained")
+        legacy.symlink_to(retained)
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(0, result.returncode)
+        self.assertEqual("retained", retained.read_text())
+        self.assertTrue(legacy.is_symlink())
+        self.assertFalse(self.inventory.is_symlink())
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+
+    def test_inventory_destination_failed_publication_preserves_binding(self):
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        before = self.inventory.read_bytes()
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        real_mv = shutil.which("mv")
+        self.assertIsNotNone(real_mv)
+        fake = self.bin / "mv"
+        fake.write_text("#!/bin/sh\nfor arg do last=$arg; done\n"
+                        "case $last in */inventory.tsv) exit 13;; esac\n"
+                        f'exec {shlex.quote(real_mv)} "$@"\n')
+        fake.chmod(0o755)
+        result = self.invoke("bootstrap.sh")
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_INVENTORY_PUBLICATION_FAILED", result.stderr)
+        self.assertEqual(before, self.inventory.read_bytes())
+        self.assertFalse(list(self.scripts.glob("inventory.tsv.stage.*")))
+        self.assert_reset_receipt()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

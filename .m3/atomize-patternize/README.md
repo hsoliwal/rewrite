@@ -46,6 +46,14 @@ does not create one. An unadmitted bootstrap (inventory already exists without
 rebind permission, lock contention or lock failure) leaves the receipt untouched.
 An unsuccessful scan leaves the previous inventory in place; rerun explicitly.
 
+Bootstrap publishes one ordinary inventory file. A pre-existing directory or
+symbolic link is refused before admission, including on explicit rebind.
+A unique stage beside the inventory is renamed onto the file itself. A failed
+rename reports `M3_INVENTORY_PUBLICATION_FAILED` and leaves the previous
+binding intact. A rebind that failed after admission still invalidates the
+current analysis receipt. As with the receipt, the lock coordinates only
+cooperating callers. The obsolete fixed target staging path is untouched.
+
 ## Content-bound execution
 
 `inventory.tsv` binds the generated envelope to the exact ordinary Java and `pom.xml` bytes seen

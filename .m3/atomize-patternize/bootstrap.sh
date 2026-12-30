@@ -17,6 +17,9 @@ fail() {
 [[ ! -L "$here" ]] || fail "M3_ROLLOUT_DIRECTORY_SYMLINK"
 source "$here/attempt-lock.sh"
 acquire_attempt_lock "$here"
+# A binding must be consumable by run.sh. Refuse other destinations before admission.
+[[ ! -L "$inventory" && ( ! -e "$inventory" || -f "$inventory" ) ]] ||
+  fail "M3_INVENTORY_NOT_ORDINARY"
 if [[ -e "$inventory" && "${SYNEXIA_REBIND_INVENTORY:-0}" != 1 ]]; then
   fail "M3_PLAN_INVENTORY_ALREADY_EXISTS set SYNEXIA_REBIND_INVENTORY=1 to replace"
 fi
@@ -39,7 +42,8 @@ roots_file="$target/java-roots.txt"
 
 # Do not accept a partial traversal: process substitution hides find's exit status.
 scan="$(mktemp "$target/source-scan.XXXXXX")"
-trap 'rm -f -- "$scan"' EXIT
+tmp=''
+trap 'rm -f -- "$scan"; if [[ -n "$tmp" ]]; then rm -f -- "$tmp"; fi' EXIT
 find "$repo"     \( -type d \( -name .git -o -name .gradle -o -name .idea -o -name .mvn -o -name target -o -name build -o -name out -o -name node_modules -o -name generated-sources -o -name generated-test-sources -o -name vendor -o -name site-packages \) -prune \) -o     \( -type f -print0 \) > "$scan" || fail "M3_SOURCE_SCAN_FAILED"
 
 while IFS= read -r -d '' file; do
@@ -130,7 +134,8 @@ bound_root="$(
   sha256sum | awk '{print $1}'
 )"
 
-tmp="$target/inventory.tsv.new"
+# Same-directory, unique staging prevents a stale target file from becoming the binding.
+tmp="$(mktemp "${inventory}.stage.XXXXXX")" || fail "M3_INVENTORY_PUBLICATION_FAILED"
 {
   printf 'kind\tvalue\n'
   printf 'schema\tBOOTSTRAP_V1\n'
@@ -146,7 +151,13 @@ tmp="$target/inventory.tsv.new"
   printf 'pomFiles\t%s\n' "$pom_files"
 } > "$tmp"
 
-mv -f -- "$tmp" "$inventory"
+# Match the original creation mask. A directory cannot receive the stage as a child.
+mask="$(umask)"
+if ! chmod "$(printf '%03o' "$((0666 & ~8#$mask))")" "$tmp" ||
+   ! mv -fT -- "$tmp" "$inventory"; then
+  fail "M3_INVENTORY_PUBLICATION_FAILED"
+fi
+tmp=''
 rm -f -- "$body" "$sorted" "$all_files" "$poms_file" "$roots_file"
 
 printf 'M3_ATOM_PATTERN_BOOTSTRAP_PASS mode=%s contentFiles=%s contentRoot=%s boundRoot=%s\n'   "$mode" "$content_files" "$content_root" "$bound_root"
