@@ -17,10 +17,16 @@ import java.util.TreeMap;
 public final class TaskMemory {
     private final Path tasks;
     private final RecipeMemory memory;
+    private final Recovery recovery;
     private final EditCapture edits;
 
     /** Open the request index next to the existing move and residue stores. */
     public TaskMemory(Path root) {
+        this(root, ignored -> {});
+    }
+
+    TaskMemory(Path root, java.util.function.Consumer<Recovery.Stage> progress) {
+        recovery = new Recovery(root, progress);
         tasks = root.resolve("tasks");
         memory = new RecipeMemory(root);
         edits = new EditCapture(root);
@@ -46,6 +52,23 @@ public final class TaskMemory {
         if (context.isBlank()) {
             throw new IllegalArgumentException("Context required");
         }
+        return recovery.locked(task, this::bindActive, () -> resolveActive(task, context, input, text));
+    }
+
+    EditCapture.Result submit(String task, String context, String input, Recovery.Proposal proposal) throws IOException {
+        RecipePlan.requireDigest(input);
+        if (context.isBlank()) {
+            throw new IllegalArgumentException("Context required");
+        }
+        return recovery.locked(task, this::bindActive, () -> {
+            if (resolveActive(task, context, input, "").state() != Action.MISS) {
+                throw new IllegalStateException("Task already has a decision");
+            }
+            return proposal.record(item -> recovery.commit(task, context, input, item, this::bindActive));
+        });
+    }
+
+    private Decision resolveActive(String task, String context, String input, String text) throws IOException {
         var active = active(task);
         var parents = new ArrayList<Attempt>();
         Attempt finished = null;
@@ -95,13 +118,20 @@ public final class TaskMemory {
      */
     public void bind(String task, String context, String input, String id, boolean residue,
                      String previous) throws IOException {
-        RecipePlan.requireDigest(task);
+        recovery.locked(task, this::bindActive, () -> {
+            bindActive(task, context, input, id, residue, previous);
+            return null;
+        });
+    }
+
+    private void bindActive(String task, String context, String input, String id, boolean residue,
+                            String previous) throws IOException {
         var link = new Link(task, id, residue, previous);
         var next = load(link);
         if (!input.equals(next.input()) || !context.equals(next.context())) {
             throw new IllegalArgumentException("Attempt binding mismatch");
         }
-        Decision prior = resolve(task, context, input, "");
+        Decision prior = resolveActive(task, context, input, "");
         if (id.equals(prior.id()) && prior.state() != Action.ALREADY_APPLIED) {
             Path directory = tasks.resolve(task);
             for (String key : Ledger.ids(directory)) {

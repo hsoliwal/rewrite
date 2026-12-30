@@ -12,6 +12,7 @@ import java.util.List;
  */
 public final class EditCapture {
     private final RecipeMemory memory;
+    private final Path moves;
     private final Path residues;
 
     /** A reason for keeping an edit outside the executable move index. */
@@ -26,6 +27,7 @@ public final class EditCapture {
     /** Open the same local store used for explicit plans. */
     public EditCapture(Path root) {
         memory = new RecipeMemory(root);
+        moves = root.resolve("moves");
         residues = root.resolve("residues");
     }
 
@@ -35,6 +37,10 @@ public final class EditCapture {
      * Existing review state for an identical full move is retained.
      */
     public Result capture(RecipePlan.Metadata metadata, String before, String after) throws IOException {
+        return capture(metadata, before, after, item -> Ledger.append(item instanceof Residue ? residues : moves, item));
+    }
+
+    Result capture(RecipePlan.Metadata metadata, String before, String after, Recovery.Store store) throws IOException {
         if (!metadata.parent().isEmpty()) {
             memory.get(metadata.parent());
         }
@@ -43,9 +49,9 @@ public final class EditCapture {
             plan = JavaEditInference.infer(metadata, before, after);
         } catch (JavaEditInference.Unresolved unresolved) {
             var evidence = new Residue(metadata, Ledger.digest(before), Ledger.digest(after), unresolved.reason());
-            return new Result(Ledger.append(residues, evidence), "RESIDUE", unresolved.reason().name());
+            return new Result(store.save(evidence), "RESIDUE", unresolved.reason().name());
         }
-        String id = memory.record(plan, before, after);
+        String id = memory.record(plan, before, after, store);
         return new Result(id, memory.state(id).name(), memory.get(id).check().name());
     }
 

@@ -35,7 +35,7 @@ final class Ledger {
         return digest(source.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String digest(byte[] bytes) {
+    static String digest(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException impossible) {
@@ -70,6 +70,9 @@ final class Ledger {
         Path temporary = Files.createTempFile(directory, "pending-", ".tmp");
         try {
             Files.write(temporary, bytes);
+            try (var file = java.nio.channels.FileChannel.open(temporary, java.nio.file.StandardOpenOption.WRITE)) {
+                file.force(true);
+            }
             Path destination = directory.resolve(id + ".json");
             try {
                 Files.createLink(destination, temporary);

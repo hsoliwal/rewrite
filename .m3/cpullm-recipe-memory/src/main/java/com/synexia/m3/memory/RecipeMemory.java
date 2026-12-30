@@ -82,6 +82,10 @@ public final class RecipeMemory {
 
     /** Capture a completed model proposal, including refused attempts, without persisting source. */
     public String record(RecipePlan plan, String source, String expected) throws IOException {
+        return record(plan, source, expected, move -> Ledger.append(moves, move));
+    }
+
+    String record(RecipePlan plan, String source, String expected, Recovery.Store store) throws IOException {
         if (!plan.parent().isEmpty()) {
             get(plan.parent());
         }
@@ -92,7 +96,7 @@ public final class RecipeMemory {
         } catch (IllegalArgumentException | IllegalStateException refused) {
             check = Check.RECIPE_REFUSED;
         }
-        return save(plan, source, expected, check);
+        return store.save(new Move(FORMAT, plan, Ledger.digest(source), Ledger.digest(expected), check));
     }
 
     private String save(RecipePlan plan, String source, String output, Check check) throws IOException {

@@ -29,6 +29,16 @@ public final class MemoryCli {
         }
         RecipeMemory memory = new RecipeMemory(Path.of(args[1]));
         return switch (args[0]) {
+            case "patterns" -> {
+                count(args, 3);
+                yield new RecipePatterns(Path.of(args[1])).mine(
+                        Ledger.JSON.readValue(read(args[2]), RecipePatterns.Selection.class));
+            }
+            case "instantiate" -> {
+                count(args, 3);
+                yield new RecipePatterns(Path.of(args[1])).instantiate(
+                        Ledger.JSON.readValue(read(args[2]), RecipePatterns.Request.class));
+            }
             case "task-lookup" -> {
                 count(args, 6);
                 yield new TaskMemory(Path.of(args[1])).resolve(args[2], args[3], args[4], args[5]);
@@ -101,30 +111,28 @@ public final class MemoryCli {
     private static EditCapture.Result submit(String[] args, RecipeMemory memory) throws IOException {
         count(args, 8);
         var tasks = new TaskMemory(Path.of(args[1]));
-        if (tasks.resolve(args[2], args[3], args[4], "").state() != TaskMemory.Action.MISS) {
-            throw new IllegalStateException("Task already has a decision");
-        }
+        return tasks.submit(args[2], args[3], args[4], store -> propose(args, memory, store));
+    }
+
+    private static EditCapture.Result propose(String[] args, RecipeMemory memory, Recovery.Store store)
+            throws IOException {
         String source = read(args[6]);
         if (!args[4].equals(Ledger.digest(source))) {
             throw new IllegalArgumentException("Source drift");
         }
-        EditCapture.Result result;
         if (args[0].equals("task-capture")) {
             var meta = Ledger.JSON.readValue(read(args[5]), RecipePlan.Metadata.class);
             if (!args[3].equals(meta.context())) {
                 throw new IllegalArgumentException("Context drift");
             }
-            result = new EditCapture(Path.of(args[1])).capture(meta, source, read(args[7]));
-        } else {
-            var plan = Ledger.JSON.readValue(read(args[5]), RecipePlan.class);
-            if (!args[3].equals(plan.context())) {
-                throw new IllegalArgumentException("Context drift");
-            }
-            String id = memory.record(plan, source, read(args[7]));
-            result = new EditCapture.Result(id, memory.state(id).name(), memory.get(id).check().name());
+            return new EditCapture(Path.of(args[1])).capture(meta, source, read(args[7]), store);
         }
-        tasks.bind(args[2], args[3], args[4], result.id(), result.state().equals("RESIDUE"), "");
-        return result;
+        var plan = Ledger.JSON.readValue(read(args[5]), RecipePlan.class);
+        if (!args[3].equals(plan.context())) {
+            throw new IllegalArgumentException("Context drift");
+        }
+        String id = memory.record(plan, source, read(args[7]), store);
+        return new EditCapture.Result(id, memory.state(id).name(), memory.get(id).check().name());
     }
 
     private static EditCapture.Result capture(String[] args) throws IOException {

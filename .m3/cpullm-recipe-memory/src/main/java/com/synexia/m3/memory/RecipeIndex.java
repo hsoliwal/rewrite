@@ -16,6 +16,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
 
 /**
@@ -27,8 +28,9 @@ public final class RecipeIndex {
     private static final int EXACT = 1000;
     private static final Pattern WORDS = Pattern.compile("[^\\p{L}\\p{M}\\p{N}]+|(?<=\\p{Ll})(?=\\p{Lu})");
     private static final Pattern ACRONYM_END = Pattern.compile("\\p{Lu}(?=\\p{Lu}\\p{Ll})");
-    private static final Comparator<Rank> BEST = Comparator.comparingInt(Rank::score).reversed()
-            .thenComparingInt(Rank::slot);
+    private static final Comparator<Rank> BEST = Comparator.comparingInt(Rank::tier).reversed()
+            .thenComparing(Comparator.comparingInt(Rank::score).reversed())
+            .thenComparing(Rank::id);
 
     private final List<Document> documents;
     private final Map<String, List<Integer>> byTag = new HashMap<>();
@@ -71,11 +73,27 @@ public final class RecipeIndex {
         }
     }
 
-    private record Rank(int slot, int score) {}
+    private record Rank(int slot, String id, int tier, int score) {}
+
+    /** A confined writer for validated, distinct move IDs. Its private index never escapes. */
+    static final class Appender {
+        private final RecipeIndex index = new RecipeIndex(List.of());
+
+        void append(Document document) {
+            int slot = index.documents.size();
+            index.documents.add(document);
+            index.index(slot, document);
+        }
+
+        List<Hit> search(Query query, ToIntFunction<String> tier) {
+            return index.search(query.text(), query.all(), query.any(), query.exclude(), query.limit(), tier);
+        }
+    }
 
     /** Index an isolated snapshot. Reject duplicate ids and blank tags. */
     public RecipeIndex(Collection<Document> documents) {
-        this.documents = documents.stream().sorted(Comparator.comparing(Document::id)).toList();
+        this.documents = new ArrayList<>(documents);
+        this.documents.sort(Comparator.comparing(Document::id));
         for (int slot = 0; slot < this.documents.size(); slot++) {
             Document document = this.documents.get(slot);
             if (slot > 0 && this.documents.get(slot - 1).id().equals(document.id())) {
@@ -118,7 +136,7 @@ public final class RecipeIndex {
         if (limit < 0) {
             throw new IllegalArgumentException("Negative result limit");
         }
-        return search(query, normalized(requiredTags), Set.of(), Set.of(), limit, eligible);
+        return search(query, normalized(requiredTags), Set.of(), Set.of(), limit, tier(eligible));
     }
 
     /** Blank text requires a positive tag group. Exclusions alone never enumerate the catalogue. */
@@ -127,11 +145,15 @@ public final class RecipeIndex {
     }
 
     List<Hit> search(Query query, Predicate<String> eligible) {
-        return search(query.text(), query.all(), query.any(), query.exclude(), query.limit(), eligible);
+        return search(query.text(), query.all(), query.any(), query.exclude(), query.limit(), tier(eligible));
+    }
+
+    private static ToIntFunction<String> tier(Predicate<String> eligible) {
+        return id -> eligible.test(id) ? 0 : -1;
     }
 
     private List<Hit> search(String query, Set<String> all, Set<String> any, Set<String> exclude,
-                             int limit, Predicate<String> eligible) {
+                             int limit, ToIntFunction<String> tier) {
         boolean constrained = !all.isEmpty() || !any.isEmpty();
         String normalized = Normalizer.normalize(query, Normalizer.Form.NFKC);
         if (limit == 0 || (!constrained && normalized.isBlank())) {
@@ -164,10 +186,12 @@ public final class RecipeIndex {
         var top = new PriorityQueue<>(BEST.reversed());
         int divisor = Math.max(1, terms.size());
         totals.forEach((slot, sum) -> {
-            if (!eligible.test(documents.get(slot).id())) {
+            String id = documents.get(slot).id();
+            int priority = tier.applyAsInt(id);
+            if (priority < 0) {
                 return;
             }
-            top.add(new Rank(slot, Math.max(1, (int) (sum / divisor))));
+            top.add(new Rank(slot, id, priority, Math.max(1, (int) (sum / divisor))));
             if (top.size() > limit) {
                 top.remove();
             }

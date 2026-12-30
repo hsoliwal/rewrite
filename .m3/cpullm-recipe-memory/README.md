@@ -212,14 +212,82 @@ refining. Keep the old ID as the new plan's parent, adjust the specific
 options or edges, and supply a fresh expected result. A rejected graph
 declaration has no ID. The CLI caps individual input files at 8 MiB.
 
+## Keep the catalogue open
+
+Use `com.synexia.m3.memory.IncrementalCatalogueCli STORE` on the same
+classpath as MemoryCli. Each line on standard input is one JSON operation.
+A cold process starts empty. A refresh scans filenames and tokenizes unseen
+moves. Append a known batch by ID when the caller already has its delta.
+
+```jsonl
+{"op":"refresh"}
+{"op":"search","query":{"text":"migraiton","all":["java"],"any":["collections"],"exclude":["retired"],"limit":10}}
+{"op":"refresh"}
+```
+
+A successful response to `{"op":"append","ids":["..."]}` counts only new IDs.
+For `lookup`, also supply the original `context` and `input` digest with the
+query. Each eligible candidate is checked against current reviews. Discovery
+preserves counterexamples. An invalid request stops the process. The postings
+live in the process, while the immutable move and review files survive restarts.
+
+## From verified edits to a template
+
+Use `patterns STORE selection.json` with an object containing an `ids` array
+of up to 64 related move IDs. Include rejected and pending examples. Each
+participating plan can have up to 32 steps. The miner walks the complete
+graph and each node with all its prerequisites. It preserves order and
+edge direction. Occurrence masks bound this to at most 33 slices per plan.
+
+Templates group the same ordered graph shape and first source option.
+Only verified examples with distinct source digests and origins count
+toward the minimum support of two. Origin identifiers are a host claim.
+Rewording the same source cannot increase support. Options that differ
+become named slots. The template includes supporting examples, pending
+work and blocked IDs. Different topological orders can form different
+groups. This bounded comparison is deliberately conservative.
+
+For example, two queue repairs agree on the type change and differ on
+`peekFirst` versus `peek`. Their two-step template can expose `n1.to`.
+Call `instantiate STORE request.json` with the original `selection`, the
+chosen template ID as `pattern`, fresh `metadata` as in the queue example
+and `bindings` such as `{"n1.to":"peek"}`. Supply exactly the listed slots.
+A changed evidence set invalidates a stale template. An exact blocked
+whole-plan combination in the selection is refused. A failed enclosing
+graph remains visible without assigning blame to any individual step.
+
+The result is an ordinary proposal. Record it with an expected result,
+compile the affected callers, test behavior and require new evidence.
+A name like `removeFirst` can compile and reach a fixed point while still
+throwing on empty input. Independent runtime checks must catch that case.
+
+## Operating invariant
+
+For defects, documentation gaps, enhancements and proposals, start with
+one bounded question and its expected observation. Trace the affected
+contract down to the operator, capture an example or counterexample and
+verify back through the actual consumers. Keep missing checks explicit.
+A debug event locates a step. It cannot certify the result. Retain the
+original observation and use corrections as new revisions.
+
 ## Verification boundary
 
 Use a trusted local runner, one writer and a filesystem supporting hard links.
 Content-addressed files deduplicate identical bytes and detect changed objects.
 They cannot establish who wrote the report or prevent deletion. Restrict
 ledger access and keep the evidence artifact in your own build system.
-The attempt object and its task link are separate appends. If the host stops
-between them, reconcile the object by ID with `task-bind` before retrying.
+Bound task submissions first publish a recovery receipt containing the checked
+object and task identity. After process interruption, the next task lookup,
+submission or bind takes an exclusive local task lock and completes any
+missing object or link. Recovery is idempotent. Multiple or corrupt receipts
+stop the operation. The receipt contains the same metadata as its object
+and excludes source files. Debug stages are PREPARED, PUBLISHED and LINKED.
+Use a writable local store with file locking, even for task lookup.
+
+The guarantee begins at receipt publication and covers process interruption.
+Power loss, supplier calls before submission, separate manual capture and
+binding, and unlinked objects from older releases require host reconciliation.
+A busy task must be retried without treating it as a miss.
 Guard the final source write in the host with a fresh preimage check. The
 host must serialize reviews, recording and replay. The module does not sign
 reports, fetch proofs, run arbitrary build commands or authorize a merge.
