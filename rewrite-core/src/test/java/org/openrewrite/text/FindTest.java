@@ -389,4 +389,69 @@ class FindTest implements RewriteTest {
           )
         );
     }
+
+    @Test
+    void contextIncludesFollowingSnippets() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new FindMultiselect("bar", false, null, null),
+            new Find("foo", false, true, null, null, null, null, -1)
+          ).dataTable(TextMatches.Row.class, rows ->
+            assertThat(rows).extracting(TextMatches.Row::getMatch)
+              .containsExactly("a ~~>foo bar z", "bar ~~>foo")),
+          text("a foo bar z\nbar foo", "a ~~>foo ~~>bar z\n~~>bar ~~>foo")
+        );
+    }
+
+    @Test
+    void boundedContextIncludesPartOfTheNextMarkedSnippet() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new FindMultiselect("bar", false, null, null),
+            new Find("foo", false, true, null, null, null, null, 2)
+          ).dataTable(TextMatches.Row.class, rows ->
+            assertThat(rows).extracting(TextMatches.Row::getMatch).containsExactly("~~>foo b...")),
+          text("foo bar", "~~>foo ~~>bar")
+        );
+    }
+
+    @Test
+    void contextSizeCannotOverflowMatchEnd() {
+        rewriteRun(
+          spec -> spec.recipe(new Find("match", false, true, null, null, null, null, Integer.MAX_VALUE))
+            .dataTable(TextMatches.Row.class, rows ->
+              assertThat(rows).extracting(TextMatches.Row::getMatch).containsExactly("a ~~>match z")),
+          text("a match z\nother", "a ~~>match z\nother")
+        );
+    }
+
+    @Test
+    void snippetBoundaryIsNotARegexAnchor() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("middle", false, true, null, null, null, null, null),
+            new Find("^end|start$", true, true, null, null, null, null, null)
+          ),
+          text("startmiddleend", "start~~>middleend")
+        );
+    }
+
+    @Test
+    void lookbehindMayInspectAnEarlierResult() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("left", false, true, null, null, null, null, null),
+            new Find("(?<=left)right", true, true, null, null, null, null, null)
+          ),
+          text("leftright", "~~>left~~>right")
+        );
+    }
+
+    @Test
+    void noRepeatedZeroWidthMarkers() {
+        rewriteRun(
+          spec -> spec.recipe(new Find("(?=x)", true, true, null, null, null, null, 1)),
+          text("axxb", "a~~>x~~>xb")
+        );
+    }
 }

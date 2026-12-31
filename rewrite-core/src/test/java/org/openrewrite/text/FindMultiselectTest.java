@@ -178,4 +178,70 @@ class FindMultiselectTest implements RewriteTest {
           )
         );
     }
+
+    @Test
+    void findInEarlierAndLaterUnmarkedText() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("middle", false, true, null, null, null, null, null),
+            new FindMultiselect("edge", false, null, null)
+          ),
+          text("edge middle edge", "~~>edge ~~>middle ~~>edge")
+        );
+    }
+
+    @Test
+    void composeWithRegexSearch() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new FindMultiselect("foo", false, null, null),
+            new FindMultiselect("b.r", true, Set.of("Case-sensitive"), null)
+          ),
+          text("foo BAR bar", "~~>foo BAR ~~>bar")
+        );
+    }
+
+    @Test
+    void leaveAnExistingDescribedMatchIntact() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("SAME", false, true, null, null, null, true, null),
+            new FindMultiselect("same", false, null, null)
+          ),
+          text("SAME same", "~~(SAME)~~>SAME ~~>same")
+        );
+    }
+
+    @Test
+    void doNotSpanAnEarlierMatch() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("middle", false, true, null, null, null, null, null),
+            new FindMultiselect("before.*after", true, null, null)
+          ),
+          text("before middle after", "before ~~>middle after")
+        );
+    }
+
+    @Test
+    void regexMayLookBehindAnEarlierMarker() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("left", false, true, null, null, null, null, null),
+            new FindMultiselect("(?<=left)right", true, null, null)
+          ),
+          text("leftright", "~~>left~~>right")
+        );
+    }
+
+    @Test
+    void zeroWidthSearchPreservesEarlierResults() {
+        rewriteRun(
+          spec -> spec.recipes(
+            new Find("bar", false, true, null, null, null, null, null),
+            new FindMultiselect("(?=x)", true, null, null)
+          ),
+          text("bar x", "~~>bar ~~>x")
+        );
+    }
 }
