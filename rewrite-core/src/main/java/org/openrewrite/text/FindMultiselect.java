@@ -19,20 +19,10 @@ import lombok.EqualsAndHashCode;
 import lombok.Value;
 import org.jspecify.annotations.Nullable;
 import org.openrewrite.*;
-import org.openrewrite.binary.Binary;
-import org.openrewrite.marker.Markers;
-import org.openrewrite.marker.SearchResult;
-import org.openrewrite.quark.Quark;
-import org.openrewrite.remote.Remote;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-import static java.util.Objects.requireNonNull;
 import static java.util.stream.Collectors.toSet;
 
 @Incubating(since = "8.2.0")
@@ -95,59 +85,11 @@ public class FindMultiselect extends Recipe {
             dotAll = null;
         }
 
-        TreeVisitor<?, ExecutionContext> visitor = new TreeVisitor<Tree, ExecutionContext>() {
-            @Override
-            public Tree visit(@Nullable Tree tree, ExecutionContext ctx) {
-                SourceFile sourceFile = (SourceFile) requireNonNull(tree);
-                if (sourceFile instanceof Quark || sourceFile instanceof Remote || sourceFile instanceof Binary) {
-                    return sourceFile;
-                }
-                PlainText plainText = PlainTextParser.convert(sourceFile);
-                String searchStr = find;
-                if (!Boolean.TRUE.equals(regex)) {
-                    searchStr = Pattern.quote(searchStr);
-                }
-                int patternOptions = 0;
-                if (!Boolean.TRUE.equals(caseSensitive)) {
-                    patternOptions |= Pattern.CASE_INSENSITIVE;
-                }
-                if (Boolean.TRUE.equals(multiline)) {
-                    patternOptions |= Pattern.MULTILINE;
-                }
-                if (Boolean.TRUE.equals(dotAll)) {
-                    patternOptions |= Pattern.DOTALL;
-                }
-                Pattern pattern = Pattern.compile(searchStr, patternOptions);
-                Matcher matcher = pattern.matcher(plainText.getText());
-                String rawText = plainText.getText();
-                if (!matcher.find()) {
-                    return sourceFile;
-                }
-                matcher.reset();
-                List<PlainText.Snippet> snippets = new ArrayList<>();
-                int previousEnd = 0;
-                while (matcher.find()) {
-                    int matchStart = matcher.start();
-                    snippets.add(snippet(rawText.substring(previousEnd, matchStart)));
-                    snippets.add(SearchResult.found(snippet(rawText.substring(matchStart, matcher.end()))));
-                    previousEnd = matcher.end();
-                }
-                snippets.add(snippet(rawText.substring(previousEnd)));
-                return plainText.withText("").withSnippets(snippets);
-            }
-        };
-        if (filePattern != null) {
-            // A list made entirely of separators historically selected nothing.
-            if (filePattern.matches(";+")) {
-                return TreeVisitor.noop();
-            }
-            visitor = Preconditions.check(new FindSourceFiles(filePattern), visitor);
+        // A list made entirely of separators historically selected nothing.
+        if (filePattern != null && filePattern.matches(";+")) {
+            return TreeVisitor.noop();
         }
-        return visitor;
-    }
-
-
-    private static PlainText.Snippet snippet(String text) {
-        return new PlainText.Snippet(Tree.randomId(), Markers.EMPTY, text);
+        return new Find(find, regex, caseSensitive, multiline, dotAll, filePattern, null, null)
+                .searchVisitor(false);
     }
 }
