@@ -120,6 +120,50 @@ class FindMultiselectTest implements RewriteTest {
     }
 
     @Test
+    void leadingEmptyPatternDoesNotWidenFileSelection() {
+        assertPatternSelection(";;**/*.md");
+    }
+
+    @Test
+    void emptyPatternBetweenGlobsDoesNotWidenFileSelection() {
+        assertPatternSelection("**/*.yaml;;**/*.md");
+    }
+
+    @Test
+    void blankPatternBetweenGlobsDoesNotWidenFileSelection() {
+        assertPatternSelection("**/*.yaml;   ;**/*.md");
+    }
+
+    @Test
+    void secondPatternAndTrailingEmptyRemainValid() {
+        assertPatternSelection("**/*.yaml;  ./**/*.md ;");
+    }
+
+    private void assertPatternSelection(String patterns) {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("text", null, null, patterns)),
+          text("text", "~~>text", spec -> spec.path("docs/README.md")),
+          text("text", spec -> spec.path("docs/notes.txt"))
+        );
+    }
+
+    @Test
+    void separatorsAloneKeepEmptySelection() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("text", null, null, ";;")),
+          text("text", spec -> spec.path("notes.txt"))
+        );
+    }
+
+    @Test
+    void emptyStringDoesNotRestrictSearch() {
+        rewriteRun(
+          spec -> spec.recipe(new FindMultiselect("text", null, null, "")),
+          text("text", "~~>text", spec -> spec.path("notes.txt"))
+        );
+    }
+
+    @Test
     void restrictToFilePattern() {
         rewriteRun(
           spec -> spec.recipe(new FindMultiselect("text", null, null, "**/*.md")),

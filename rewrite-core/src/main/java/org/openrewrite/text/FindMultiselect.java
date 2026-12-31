@@ -26,7 +26,6 @@ import org.openrewrite.quark.Quark;
 import org.openrewrite.remote.Remote;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -71,6 +70,7 @@ public class FindMultiselect extends Recipe {
             description = "A glob expression that can be used to constrain which directories or source files should be searched. " +
                           "Multiple patterns may be specified, separated by a semicolon `;`. " +
                           "If multiple patterns are supplied any of the patterns matching will be interpreted as a match. " +
+                          "Blank entries in a list are ignored. Separators alone select no files. " +
                           "When not set, all source files are searched. ",
             required = false,
             example = "**/*.java")
@@ -136,15 +136,12 @@ public class FindMultiselect extends Recipe {
                 return plainText.withText("").withSnippets(snippets);
             }
         };
-        //noinspection DuplicatedCode
         if (filePattern != null) {
-            //noinspection unchecked
-            TreeVisitor<?, ExecutionContext> check = Preconditions.or(Arrays.stream(filePattern.split(";"))
-                    .map(FindSourceFiles::new)
-                    .map(Recipe::getVisitor)
-                    .toArray(TreeVisitor[]::new));
-
-            visitor = Preconditions.check(check, visitor);
+            // A list made entirely of separators historically selected nothing.
+            if (filePattern.matches(";+")) {
+                return TreeVisitor.noop();
+            }
+            visitor = Preconditions.check(new FindSourceFiles(filePattern), visitor);
         }
         return visitor;
     }
