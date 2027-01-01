@@ -328,3 +328,21 @@ rev=$(unzip -p "$jar" META-INF/MANIFEST.MF | awk '/^Full-Change:/ {print $2}' | 
 java -cp "target/it:$cp" com.synexia.m3.memory.DescriptorExchange "$store" "$id" \
     "$rev" "$(sha256sum "$jar" | cut -d' ' -f1)" "$(sha256sum examples/verify.py | cut -d' ' -f1)"
 ```
+
+## Host-pinned task admission (opt-in)
+
+Use the existing task store, not a second recipe catalogue. The trusted host chooses a stable task digest and publishes a current authority pin (JSON: authority, scope, revision, epoch, snapshotSha256, state ACTIVE or WITHDRAWN) alongside the independently acquired snapshot bytes. The snapshot must hash to the pin. Revision and epoch are positive Java longs. A same-revision withdrawal requires a higher epoch; an active publication may not be resurrected at that revision.
+
+```text
+root-publish STORE TASK PIN.json SNAPSHOT
+root-binding STORE TASK PIN.json HOST_CONTEXT
+root-lookup STORE TASK PIN.json HOST_CONTEXT INPUT_SHA QUERY
+root-capture STORE TASK PIN.json HOST_CONTEXT INPUT_SHA METADATA BEFORE AFTER
+root-record STORE TASK PIN.json HOST_CONTEXT INPUT_SHA PLAN BEFORE AFTER
+root-replay STORE TASK PIN.json HOST_CONTEXT BEFORE
+root-as-of STORE TASK HISTORICAL_PIN.json
+```
+
+Supply the context returned by `root-binding` in new metadata or a plan. Both the task and plan identities incorporate the exact authority publication ID. Review the new candidate via the existing review operation. The authority lock serializes current root publication, task access and replay. Once withdrawn, a perfectly intact previous verified recipe is not executable through these root commands. The old record is retained for explicit historical inventory; a new revision requires a fresh candidate and review. The caller continues to guard installation after a replay.
+
+This is a trusted local-host contract, not authentication, signature validation, an anti-tamper guarantee against a writer deleting the whole journal, or proof of real-world truth. The host must freshly obtain and validate its current pin and protect the ledger. Legacy unrooted commands are retained for compatibility/diagnostics and must not be exposed as an alternative admission path. Review remains the existing independently supplied gate contract.

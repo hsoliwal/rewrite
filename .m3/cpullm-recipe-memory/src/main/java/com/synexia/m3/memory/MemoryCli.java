@@ -29,6 +29,8 @@ public final class MemoryCli {
         }
         RecipeMemory memory = new RecipeMemory(Path.of(args[1]));
         return switch (args[0]) {
+            case "root-publish", "root-binding", "root-lookup", "root-record", "root-capture",
+                 "root-replay", "root-as-of" -> authority(args);
             case "patterns" -> {
                 count(args, 3);
                 yield new RecipePatterns(Path.of(args[1])).mine(
@@ -105,6 +107,44 @@ public final class MemoryCli {
                         : memory.adapt(args[2], args[3], source);
             }
             default -> throw new IllegalArgumentException("Unknown operation");
+        };
+    }
+
+    private static Object authority(String[] args) throws IOException {
+        if (args.length < 4) throw new IllegalArgumentException("Host pin required");
+        var host = new TaskAuthority(Path.of(args[1]));
+        var pin = Ledger.JSON.readValue(read(args[3]), TaskAuthority.Pin.class);
+        return switch (args[0]) {
+            case "root-publish" -> {
+                count(args, 5);
+                Path snapshot = Path.of(args[4]);
+                if (!Files.isRegularFile(snapshot) || Files.size(snapshot) > 8L * 1024 * 1024) {
+                    throw new IOException("Expected bounded authority snapshot");
+                }
+                yield Map.of("publication", host.publish(args[2], pin, Files.readAllBytes(snapshot)));
+            }
+            case "root-binding" -> {
+                count(args, 5);
+                yield host.binding(args[2], pin, args[4]);
+            }
+            case "root-lookup" -> {
+                count(args, 7);
+                yield host.resolve(args[2], pin, args[4], args[5], args[6]);
+            }
+            case "root-record", "root-capture" -> {
+                count(args, 9);
+                yield host.submit(args[2], pin, args[4], args[0].replace("root-", "task-"),
+                        args[5], args[6], args[7], args[8]);
+            }
+            case "root-replay" -> {
+                count(args, 6);
+                yield host.replay(args[2], pin, args[4], read(args[5]));
+            }
+            case "root-as-of" -> {
+                count(args, 4);
+                yield host.asOf(args[2], pin);
+            }
+            default -> throw new IllegalArgumentException("Unknown authority operation");
         };
     }
 
