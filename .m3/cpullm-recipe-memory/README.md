@@ -170,6 +170,10 @@ edits and other languages need separate work. A move inferred from an edit must 
 
 ## Query and refine
 
+To reuse one operation with only its dependencies, see [step search and recall](STEP_RECALL.md).
+Use `step-query` for suggestions and `task-slice` to propose an explicit selection.
+`TaskMemory.recallOrCapture` consults prior decisions before asking for a new Java edit.
+
 For repeated queries, keep a `RecipeMemory.Catalogue` in the host process.
 It indexes a snapshot of immutable moves, with fresh review reads. Rebuild
 after adding moves. The CLI rebuilds on each invocation. Tag postings are

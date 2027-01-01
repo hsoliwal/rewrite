@@ -16,6 +16,7 @@ import java.util.TreeMap;
  */
 public final class TaskMemory {
     private static final System.Logger LOG = System.getLogger(TaskMemory.class.getName());
+    private final Path root;
     private final Path tasks;
     private final RecipeMemory memory;
     private final Recovery recovery;
@@ -27,6 +28,7 @@ public final class TaskMemory {
     }
 
     TaskMemory(Path root, java.util.function.Consumer<Recovery.Stage> progress) {
+        this.root = root;
         recovery = new Recovery(root, progress);
         tasks = root.resolve("tasks");
         memory = new RecipeMemory(root);
@@ -72,6 +74,91 @@ public final class TaskMemory {
             }
             return proposal.record(item -> recovery.commit(task, context, input, item, this::bindActive));
         });
+    }
+
+    /** Supply a Java postimage only when the exact task has no recorded outcome. */
+    @FunctionalInterface
+    public interface EditSupplier {
+        String propose(List<RecipeStepCatalogue.Hit> suggestions) throws IOException;
+    }
+
+    /**
+     * Resolve under the existing task lock before calling a bounded, host-owned producer.
+     * Every prior decision, including ADAPT and failed attempts, bypasses the producer.
+     * The host must not reenter the same store. Only metadata and digests enter the journal.
+     */
+    public Decision recallOrCapture(String task, String input, RecipePlan.Metadata metadata, String source,
+                                    RecipeStepCatalogue.Query query, EditSupplier supplier) throws IOException {
+        requireSource(input, source);
+        String context = metadata.context();
+        return recovery.locked(task, this::bindActive, () -> {
+            Decision prior = resolveActive(task, context, input, query.terms().text());
+            if (prior.state() != Action.MISS) {
+                return prior;
+            }
+            if (!metadata.parent().isEmpty()) {
+                throw new IllegalArgumentException("Initial edit cannot claim a parent");
+            }
+            List<RecipeStepCatalogue.Hit> hints = new RecipeStepCatalogue(root).search(query);
+            LOG.log(System.Logger.Level.DEBUG, "task proposal MISS suggestions={0}", hints.size());
+            String after = supplier.propose(hints);
+            if (!java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(after)) {
+                throw new IllegalArgumentException("Invalid Java text");
+            }
+            edits.capture(metadata, source, after,
+                    item -> recovery.commit(task, context, input, item, this::bindActive));
+            return resolveActive(task, context, input, query.terms().text());
+        });
+    }
+
+    /**
+     * Construct a fresh candidate from an explicitly selected verified parent occurrence.
+     * Read the exact parent and rederive dependencies under the task lock. No model call,
+     * source write or transfer of a parent's PASS is permitted.
+     */
+    public Decision reuseSlice(String task, String input, RecipePlan.Metadata metadata, String source,
+                               String moveId, String stepId) throws IOException {
+        requireSource(input, source);
+        RecipePlan.requireDigest(moveId);
+        if (!moveId.equals(metadata.parent())) {
+            throw new IllegalArgumentException("Selected parent disagrees with metadata");
+        }
+        String context = metadata.context();
+        return recovery.locked(task, this::bindActive, () -> {
+            Decision prior = resolveActive(task, context, input, "");
+            if (memory.state(moveId) != RecipeMemory.State.VERIFIED) {
+                throw new IllegalStateException("Parent lacks a current complete review");
+            }
+            var parent = memory.get(moveId);
+            var plan = metadata.bind(RecipeStepCatalogue.select(moveId, parent.plan(), stepId));
+            if (prior.state() != Action.MISS && prior.state() != Action.ADAPT) {
+                if ((prior.state() == Action.CANDIDATE || prior.state() == Action.VERIFIED
+                        || prior.state() == Action.BLOCKED) && memory.get(prior.id()).plan().equals(plan)) {
+                    return prior;
+                }
+                throw new IllegalStateException("Binding already has a different decision");
+            }
+            LOG.log(System.Logger.Level.DEBUG, "task slice parent={0} steps={1}", moveId, plan.steps().size());
+            RecipeMemory.Move child;
+            try {
+                String output = new RewritePass().apply(plan, source);
+                child = new RecipeMemory.Move(parent.format(), plan, input, Ledger.digest(output),
+                        RecipeMemory.Check.MATCH);
+            } catch (IllegalArgumentException | IllegalStateException refused) {
+                // No postimage exists. Preserve the untouched input and the refused graph.
+                child = new RecipeMemory.Move(parent.format(), plan, input, input, RecipeMemory.Check.RECIPE_REFUSED);
+            }
+            recovery.commit(task, context, input, child, this::bindActive);
+            return resolveActive(task, context, input, "");
+        });
+    }
+
+    private static void requireSource(String input, String source) {
+        RecipePlan.requireDigest(input);
+        if (!java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(source)
+                || !input.equals(Ledger.digest(source))) {
+            throw new IllegalArgumentException("Source drift");
+        }
     }
 
     private Decision resolveActive(String task, String context, String input, String text) throws IOException {
