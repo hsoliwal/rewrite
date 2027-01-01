@@ -35,8 +35,14 @@ can recover the same summary identity even with an empty memory window.
 
 The fixture spells migration as `migraiton`. The first match points to the
 type step. All, any and excluded tags filter results without supplying a
-lexical vote to every sibling. Search covers anchors, extracts and the
-controlled signal vocabulary. Use `boundary.heading`, `boundary.java`,
+lexical vote to every sibling. A leaf's `matchedTags` lists the required
+tags and the matching alternatives from the query. For example, searching
+for `migration java` can find a heading containing only `migration`. A
+different leaf containing `java` does not make the heading's inherited
+`java` tag a match. Require that tag explicitly to filter and explain it.
+
+Search covers anchors, extracts and the controlled signal vocabulary.
+Use `boundary.heading`, `boundary.java`,
 `boundary.step`, `boundary.diagnostic`, `boundary.log`, `boundary.text`
 or `boundary.continuation` for structural queries. The boundary namespace
 is reserved. Search results have no execution authority.

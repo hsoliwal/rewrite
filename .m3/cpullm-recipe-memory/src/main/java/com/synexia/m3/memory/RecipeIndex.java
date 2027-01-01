@@ -3,6 +3,7 @@ package com.synexia.m3.memory;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -33,6 +34,7 @@ public final class RecipeIndex {
             .thenComparing(Rank::id);
 
     private final List<Document> documents;
+    private final BitSet filterOnlyTags = new BitSet();
     private final Map<String, List<Integer>> byTag = new HashMap<>();
     private final Map<String, List<Integer>> byToken = new HashMap<>();
     private final Map<String, List<String>> byGram = new HashMap<>();
@@ -109,6 +111,9 @@ public final class RecipeIndex {
     }
 
     private void index(int slot, Document document, boolean scoreTags) {
+        if (!scoreTags) {
+            filterOnlyTags.set(slot);
+        }
         Set<String> terms = indexedTokens(document.summary());
         for (String tag : document.tags()) {
             byTag.computeIfAbsent(tagKey(tag), key -> new ArrayList<>()).add(slot);
@@ -231,9 +236,11 @@ public final class RecipeIndex {
     private Hit explain(Rank rank, Set<String> all, Set<String> any, Set<String> matched) {
         Document document = documents.get(rank.slot());
         Set<String> tags = new HashSet<>(all);
+        // The matched words span all postings, including siblings that did not pass the filters.
+        boolean scoreTags = !filterOnlyTags.get(rank.slot());
         for (String tag : document.tags()) {
             String key = tagKey(tag);
-            if (any.contains(key) || !Collections.disjoint(indexedTokens(tag), matched)) {
+            if (any.contains(key) || (scoreTags && !Collections.disjoint(indexedTokens(tag), matched))) {
                 tags.add(key);
             }
         }
