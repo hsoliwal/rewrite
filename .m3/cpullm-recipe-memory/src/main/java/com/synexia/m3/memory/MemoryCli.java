@@ -29,6 +29,10 @@ public final class MemoryCli {
         }
         RecipeMemory memory = new RecipeMemory(Path.of(args[1]));
         return switch (args[0]) {
+            case "summarize" -> {
+                count(args, 3);
+                yield Ledger.JSON.readValue(read(args[2]), RecipeSummaries.Batch.class).run(Path.of(args[1]));
+            }
             case "patterns" -> {
                 count(args, 3);
                 yield new RecipePatterns(Path.of(args[1])).mine(

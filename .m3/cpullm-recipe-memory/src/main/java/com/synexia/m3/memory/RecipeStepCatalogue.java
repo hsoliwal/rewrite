@@ -107,6 +107,15 @@ public final class RecipeStepCatalogue {
         return result;
     }
 
+    /** Deterministic, distinct dependency closures for a full pass over a move. */
+    static Map<String, List<String>> closures(String id, RecipePlan plan) {
+        var result = new TreeMap<String, List<String>>();
+        for (Occurrence item : occurrences(id, plan)) {
+            result.put(item.step().id(), item.ordered().stream().map(Step::id).toList());
+        }
+        return Map.copyOf(result);
+    }
+
     /** Recompute from the current authoritative parent, never from a client-supplied result list. */
     static List<Step> select(String id, RecipePlan plan, String stepId) {
         return occurrences(id, plan).stream().filter(item -> item.step().id().equals(stepId))

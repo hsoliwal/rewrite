@@ -170,6 +170,9 @@ edits and other languages need separate work. A move inferred from an edit must 
 
 ## Query and refine
 
+[Multipass step summaries](MULTIPASS.md) link each source excerpt to its occurrence and line.
+Use `summarize` to inspect a changed report, retained counterevidence and a warm retry.
+
 To reuse one operation with only its dependencies, see [step search and recall](STEP_RECALL.md).
 Use `step-query` for suggestions and `task-slice` to propose an explicit selection.
 `TaskMemory.recallOrCapture` consults prior decisions before asking for a new Java edit.

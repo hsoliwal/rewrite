@@ -80,9 +80,14 @@ public final class RecipeIndex {
         private final RecipeIndex index = new RecipeIndex(List.of());
 
         void append(Document document) {
+            append(document, true);
+        }
+
+        /** Shared parent tags may filter a leaf without voting for every sibling. */
+        void append(Document document, boolean scoreTags) {
             int slot = index.documents.size();
             index.documents.add(document);
-            index.index(slot, document);
+            index.index(slot, document, scoreTags);
         }
 
         List<Hit> search(Query query, ToIntFunction<String> tier) {
@@ -99,15 +104,15 @@ public final class RecipeIndex {
             if (slot > 0 && this.documents.get(slot - 1).id().equals(document.id())) {
                 throw new IllegalArgumentException("Duplicate document id");
             }
-            index(slot, document);
+            index(slot, document, true);
         }
     }
 
-    private void index(int slot, Document document) {
+    private void index(int slot, Document document, boolean scoreTags) {
         Set<String> terms = indexedTokens(document.summary());
         for (String tag : document.tags()) {
             byTag.computeIfAbsent(tagKey(tag), key -> new ArrayList<>()).add(slot);
-            terms.addAll(indexedTokens(tag));
+            if (scoreTags) terms.addAll(indexedTokens(tag));
         }
         for (String term : terms) {
             List<Integer> postings = byToken.computeIfAbsent(term, key -> new ArrayList<>());
