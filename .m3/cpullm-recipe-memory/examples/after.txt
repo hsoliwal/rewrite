@@ -1,0 +1,7 @@
+import java.util.LinkedList;
+
+class Example {
+    // ArrayList.getFirst() throws when the queue is empty.
+    String firstOrNull() { return new LinkedList<String>().peekFirst(); }
+    String literal() { return "ArrayList.getFirst()"; }
+}

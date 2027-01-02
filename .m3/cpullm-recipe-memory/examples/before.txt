@@ -1,0 +1,7 @@
+import java.util.ArrayList;
+
+class Example {
+    // ArrayList.getFirst() throws when the queue is empty.
+    String firstOrNull() { return new ArrayList<String>().getFirst(); }
+    String literal() { return "ArrayList.getFirst()"; }
+}

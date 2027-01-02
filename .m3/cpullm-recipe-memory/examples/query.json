@@ -1,0 +1,14 @@
+{
+  "text": "migraiton",
+  "all": [
+    "java"
+  ],
+  "any": [
+    "collections",
+    "strings"
+  ],
+  "exclude": [
+    "deprecated"
+  ],
+  "limit": 10
+}
