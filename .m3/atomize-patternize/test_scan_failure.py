@@ -719,5 +719,69 @@ class ScanFailure(unittest.TestCase):
         self.assertEqual([], list(self.receipt.iterdir()))
 
 
+    def test_generated_pom_drift_after_success(self):
+        result, _ = self.run_with_change(
+            'printf changed > .m3/target/atomize-patternize/pom.xml', reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_ENVELOPE_POM_DRIFT", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_removed_after_success(self):
+        result, _ = self.run_with_change('rm .m3/target/atomize-patternize/pom.xml', reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_ENVELOPE_POM_DRIFT", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_alias_after_success(self):
+        result, _ = self.run_with_change(
+            'p=.m3/target/atomize-patternize/pom.xml; mv "$p" "$p.orig"; ln -s pom.xml.orig "$p"',
+            reactor=False)
+        self.assertEqual(4, result.returncode)
+        self.assertIn("M3_ENVELOPE_POM_DRIFT", result.stderr)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_drift_stops_next_root(self):
+        (self.root / "second").mkdir()
+        (self.root / "second/Other.java").write_text("class Other {}")
+        calls = self.java_setup(reactor=False)
+        (self.root / "mvnw").write_text(
+            '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\n'
+            'echo invoked >> "$M3_TEST_CALLS"\nprintf changed > .m3/target/atomize-patternize/pom.xml\n')
+        result = self.invoke("run.sh")
+        self.assertEqual("invoked\n", calls.read_text())
+        self.assertEqual(4, result.returncode)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_preexisting_alias_is_refused(self):
+        calls = self.java_setup(reactor=False)
+        original = self.root / "ordinary.txt"
+        original.write_text("retain")
+        (self.target / "pom.xml").symlink_to(original)
+        result = self.invoke("run.sh")
+        self.assertEqual("retain", original.read_text())
+        self.assertEqual(4, result.returncode)
+        self.assertFalse(calls.exists())
+        self.assert_status("NOT_RUN")
+
+    def test_generated_pom_wrapper_status_precedes_drift(self):
+        result, _ = self.run_with_change(
+            'rm .m3/target/atomize-patternize/pom.xml; exit 17', reactor=False)
+        self.assertEqual(17, result.returncode)
+        self.assert_status("FAIL")
+
+    def test_generated_pom_healthy_replay_preserves_mode(self):
+        self.java_setup(reactor=False)
+        pom = self.target / "pom.xml"
+        pom.write_text("old")
+        pom.chmod(0o640)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+        before = (pom.read_bytes(), self.receipt.read_bytes())
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assertEqual(before, (pom.read_bytes(), self.receipt.read_bytes()))
+        self.assertEqual(0o640, pom.stat().st_mode & 0o777)
+        self.assertFalse(list(self.target.glob("envelope-stage.*")))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

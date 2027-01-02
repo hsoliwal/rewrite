@@ -31,6 +31,7 @@ scan="$(mktemp "$target/source-scan.XXXXXX")"
 # Keep the current status explicit until a complete receipt can be published.
 postflight=''
 receipt_stage=''
+envelope_stage=''
 inventory_snapshot=''
 receipt_ready=0
 analysis_status=NOT_RUN
@@ -38,6 +39,7 @@ finish_receipt() {
   local rc=$?
   trap - EXIT
   rm -f -- "$scan" "$body" "$sorted"
+  if [[ -n "$envelope_stage" ]]; then rm -f -- "$envelope_stage"; fi
   if [[ -n "$postflight" ]]; then rm -f -- "$postflight"; fi
   if [[ -n "$inventory_snapshot" ]]; then rm -f -- "$inventory_snapshot"; fi
   if [[ -n "$receipt_stage" ]]; then
@@ -279,8 +281,25 @@ if ((${#roots[@]} > 4096)); then
   fail "REPOSITORY_SOURCE_ROOT_LIMIT" 3
 fi
 
+# WHAT: Bind each external Maven invocation to the generated input.
+# HOW: Compare the ordinary POM bytes with the in-memory template digest.
+# WHY: The Java/POM scan deliberately prunes the generated target tree.
+# IN: External POM path and expected SHA-256 from the staged template.
+# OUT: Success or M3_ENVELOPE_POM_DRIFT before another root can run.
+# EFFECTS: Read one small file without changing inventory or receipt fields.
+# COST: One hash per check, independent of repository size.
+# EXAMPLE: Check immediately before and after a successful wrapper invocation.
+require_envelope_pom() {
+  local observed
+  [[ -f "$pom" && ! -L "$pom" ]] || fail "M3_ENVELOPE_POM_DRIFT"
+  observed="$(sha256sum < "$pom" | awk '{print $1}')" || fail "M3_ENVELOPE_POM_DRIFT"
+  [[ "$observed" == "$envelope_digest" ]] || fail "M3_ENVELOPE_POM_DRIFT"
+}
+
 pom="$target/pom.xml"
-cat > "$pom" <<'POM'
+[[ ! -L "$pom" && ( ! -e "$pom" || -f "$pom" ) ]] || fail "M3_ENVELOPE_POM_NOT_ORDINARY"
+envelope_stage="$(mktemp "$target/envelope-stage.XXXXXX")"
+envelope_digest="$(tee "$envelope_stage" <<'POM' | sha256sum | awk '{print $1}'
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -296,8 +315,19 @@ cat > "$pom" <<'POM'
   </build>
 </project>
 POM
+)"
+if [[ -f "$pom" ]]; then
+  chmod --reference="$pom" "$envelope_stage"
+else
+  mask="$(umask)"
+  chmod "$(printf '%03o' "$((0666 & ~8#$mask))")" "$envelope_stage"
+fi
+mv -fT -- "$envelope_stage" "$pom"
+envelope_stage=''
 
 for root in "${roots[@]}"; do
+  require_envelope_pom
   rewrite -f "$pom" "-Dm3.source.root=$repo/$root"
+  require_envelope_pom
 done
 finish_analysis
