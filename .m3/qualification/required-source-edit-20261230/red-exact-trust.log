@@ -1,0 +1,100 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------< com.synexia.m3.bootstrap:m3-recipe-first-bootstrap >---------
+[INFO] Building m3-recipe-first-bootstrap 1.0.0-SNAPSHOT
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ m3-recipe-first-bootstrap ---
+[INFO] skip non existing resourceDirectory <WORKSPACE>/red/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ m3-recipe-first-bootstrap ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 6 source files with javac [debug release 21] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ m3-recipe-first-bootstrap ---
+[INFO] Copying 2 resources from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ m3-recipe-first-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 11 source files with javac [debug release 21] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ m3-recipe-first-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.synexia.m3.recall.RequiredSourceEditTest
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[ERROR] Tests run: 4, Failures: 2, Errors: 1, Skipped: 0, Time elapsed: 0.336 s <<< FAILURE! -- in com.synexia.m3.recall.RequiredSourceEditTest
+[ERROR] com.synexia.m3.recall.RequiredSourceEditTest.diagnosticRenderingCannotMasqueradeAsParsedInput -- Time elapsed: 0.106 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <org.opentest4j.AssertionFailedError>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:67)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+	at org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3115)
+	at com.synexia.m3.recall.RequiredSourceEditTest.diagnosticRenderingCannotMasqueradeAsParsedInput(RequiredSourceEditTest.java:68)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: org.opentest4j.AssertionFailedError: Factory must not execute if parser supplied a rendered marker
+	at org.junit.jupiter.api.AssertionUtils.fail(AssertionUtils.java:38)
+	at org.junit.jupiter.api.Assertions.fail(Assertions.java:138)
+	at com.synexia.m3.recall.RequiredSourceEditTest.lambda$diagnosticRenderingCannotMasqueradeAsParsedInput$5(RequiredSourceEditTest.java:66)
+	at com.synexia.m3.recall.RecipeReplay.bind(RecipeReplay.java:123)
+	at com.synexia.m3.recall.RecipeReplay.checkEach(RecipeReplay.java:56)
+	at com.synexia.m3.recall.RequiredSourceEditTest.lambda$diagnosticRenderingCannotMasqueradeAsParsedInput$7(RequiredSourceEditTest.java:69)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:53)
+	... 6 more
+
+[ERROR] com.synexia.m3.recall.RequiredSourceEditTest.markerOnlySearchCannotCountAsSourceEdit -- Time elapsed: 0.126 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: Expected java.lang.IllegalStateException to be thrown, but nothing was thrown.
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+	at org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3115)
+	at com.synexia.m3.recall.RequiredSourceEditTest.markerOnlySearchCannotCountAsSourceEdit(RequiredSourceEditTest.java:45)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] com.synexia.m3.recall.RequiredSourceEditTest.realEditWithDiagnosticMarkerDoesNotMaterializeAnnotationAsSource -- Time elapsed: 0.007 s <<< ERROR!
+java.lang.IllegalStateException: Unexpected output
+	at com.synexia.m3.recall.RecipeReplay.requireOutput(RecipeReplay.java:80)
+	at com.synexia.m3.recall.RecipeReplay.checkEach(RecipeReplay.java:63)
+	at com.synexia.m3.recall.RequiredSourceEditTest.realEditWithDiagnosticMarkerDoesNotMaterializeAnnotationAsSource(RequiredSourceEditTest.java:59)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   RequiredSourceEditTest.diagnosticRenderingCannotMasqueradeAsParsedInput:68 Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <org.opentest4j.AssertionFailedError>
+[ERROR]   RequiredSourceEditTest.markerOnlySearchCannotCountAsSourceEdit:45 Expected java.lang.IllegalStateException to be thrown, but nothing was thrown.
+[ERROR] Errors: 
+[ERROR]   RequiredSourceEditTest.realEditWithDiagnosticMarkerDoesNotMaterializeAnnotationAsSource:59 » IllegalState Unexpected output
+[INFO] 
+[ERROR] Tests run: 4, Failures: 2, Errors: 1, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  18.543 s
+[INFO] Finished at: 2026-12-30T20:00:47+05:30
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test (default-test) on project m3-recipe-first-bootstrap: There are test failures.
+[ERROR] 
+[ERROR] See <WORKSPACE>/red/target/surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

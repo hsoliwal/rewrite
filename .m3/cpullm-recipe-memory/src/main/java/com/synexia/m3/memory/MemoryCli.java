@@ -31,6 +31,10 @@ public final class MemoryCli {
         return switch (args[0]) {
             case "root-publish", "root-binding", "root-lookup", "root-record", "root-capture",
                  "root-replay", "root-as-of" -> authority(args);
+            case "summarize" -> {
+                count(args, 3);
+                yield Ledger.JSON.readValue(read(args[2]), RecipeSummaries.Batch.class).run(Path.of(args[1]));
+            }
             case "patterns" -> {
                 count(args, 3);
                 yield new RecipePatterns(Path.of(args[1])).mine(
@@ -40,6 +44,18 @@ public final class MemoryCli {
                 count(args, 3);
                 yield new RecipePatterns(Path.of(args[1])).instantiate(
                         Ledger.JSON.readValue(read(args[2]), RecipePatterns.Request.class));
+            }
+            case "step-query", "step-discover" -> {
+                count(args, 3);
+                var query = Ledger.JSON.readValue(read(args[2]), RecipeStepCatalogue.Query.class);
+                var catalogue = new RecipeStepCatalogue(Path.of(args[1]));
+                yield args[0].equals("step-query") ? catalogue.search(query) : catalogue.discover(query);
+            }
+            case "task-slice" -> {
+                count(args, 8);
+                var metadata = Ledger.JSON.readValue(read(args[4]), RecipePlan.Metadata.class);
+                yield new TaskMemory(Path.of(args[1])).reuseSlice(
+                        args[2], args[3], metadata, read(args[5]), args[6], args[7]);
             }
             case "task-lookup" -> {
                 count(args, 6);

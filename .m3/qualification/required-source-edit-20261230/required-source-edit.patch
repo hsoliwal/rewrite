@@ -1,0 +1,199 @@
+diff --git a/src/main/java/com/synexia/m3/recall/RecipeReplay.java b/src/main/java/com/synexia/m3/recall/RecipeReplay.java
+--- a/src/main/java/com/synexia/m3/recall/RecipeReplay.java
++++ b/src/main/java/com/synexia/m3/recall/RecipeReplay.java
+@@ -8,6 +8,7 @@
+ import java.util.function.Function;
+ import com.synexia.m3.bootstrap.M3RecipeDiscoveryIndex;
+ import org.openrewrite.InMemoryExecutionContext;
++import org.openrewrite.PrintOutputCapture;
+ import org.openrewrite.Recipe;
+ import org.openrewrite.SourceFile;
+ import org.openrewrite.config.CompositeRecipe;
+@@ -17,6 +18,9 @@
+ /** In-memory check of a pinned single-source plan. Host factories must be pure and validate all options. */
+ public final class RecipeReplay {
+     private static final System.Logger LOG = System.getLogger(RecipeReplay.class.getName());
++    // OpenRewrite defaults these three marker-printer hooks to empty output.
++    private static final PrintOutputCapture.MarkerPrinter NO_MARKERS =
++            new PrintOutputCapture.MarkerPrinter() { };
+ 
+     @FunctionalInterface
+     public interface Factory {
+@@ -42,22 +46,25 @@
+     }
+ 
+     /**
+-     * Check a plan whose contract requires every occurrence to change printed bytes.
+-     * Keep one ordered source, reparse after each edit and test each occurrence again
++     * Check a plan whose contract requires every occurrence to change source bytes.
++     * Diagnostic markers are not source bytes. Keep one ordered source, reparse each edit
++     * without diagnostic rendering and test each occurrence again
+      * against the final source. Use check for recipes with optional or marker-only steps.
+      */
+     public String checkEach(RecipePlan plan, String currentContext, String input,
+                             Function<String, SourceFile> parser) {
+         admit(plan, currentContext, input);
+         SourceFile current = parse(parser, input);
++        requireSourceText(current, input);
+         String text = input;
+         for (RecipePlan.Step step : plan.steps()) {
+             LOG.log(System.Logger.Level.DEBUG, "required edit id={0} pass=apply", step.id());
+-            String next = run(bind(step), current, false);
++            String next = run(bind(step), current, false, true);
+             if (text.equals(next)) {
+                 throw new IllegalStateException("Step did not change printed source: " + step.id());
+             }
+             current = fresh(parser, next, current);
++            requireSourceText(current, next);
+             text = next;
+         }
+         requireOutput(plan, text);
+@@ -127,12 +134,26 @@
+         return recipe;
+     }
+ 
++    private static String sourceText(SourceFile source) {
++        return source.printAll(new PrintOutputCapture<>(null, NO_MARKERS));
++    }
++
++    private static void requireSourceText(SourceFile source, String expected) {
++        if (!sourceText(source).equals(expected)) {
++            throw new IllegalArgumentException("Expected lossless source text without diagnostic markers");
++        }
++    }
++
+     private static String run(Recipe recipe, SourceFile source, boolean verify) {
++        return run(recipe, source, verify, false);
++    }
++
++    private static String run(Recipe recipe, SourceFile source, boolean verify, boolean sourceOnly) {
+         var context = new InMemoryExecutionContext(error -> { throw new IllegalStateException(error); });
+         var changes = recipe
+                 .run(new InMemoryLargeSourceSet(List.of(source)), context, 1)
+                 .getChangeset().getAllResults();
+-        if (changes.isEmpty()) return source.printAll();
++        if (changes.isEmpty()) return sourceOnly ? sourceText(source) : source.printAll();
+         if (verify) throw new IllegalStateException("Plan has no fixed point after one pass");
+         if (changes.size() != 1 || changes.getFirst().getBefore() == null) {
+             throw new IllegalStateException("Unexpected source set change");
+@@ -142,6 +163,6 @@
+                 || !source.getSourcePath().equals(after.getSourcePath())) {
+             throw new IllegalStateException("Deleted, replaced or moved source");
+         }
+-        return after.printAll();
++        return sourceOnly ? sourceText(after) : after.printAll();
+     }
+ }
+diff --git a/src/test/java/com/synexia/m3/recall/RequiredSourceEditTest.java b/src/test/java/com/synexia/m3/recall/RequiredSourceEditTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/com/synexia/m3/recall/RequiredSourceEditTest.java
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: Apache-2.0
++package com.synexia.m3.recall;
++
++import java.nio.file.Path;
++import java.util.List;
++import java.util.Map;
++import org.junit.jupiter.api.Test;
++import org.openrewrite.ExecutionContext;
++import org.openrewrite.Recipe;
++import org.openrewrite.TreeVisitor;
++import org.openrewrite.marker.SearchResult;
++import org.openrewrite.text.Find;
++import org.openrewrite.text.FindAndReplace;
++import org.openrewrite.text.PlainText;
++import org.openrewrite.text.PlainTextVisitor;
++
++import static com.synexia.m3.recall.RecipePlan.sha256;
++import static org.junit.jupiter.api.Assertions.*;
++
++class RequiredSourceEditTest {
++    private static final String CONTEXT = sha256("source-edit-v1");
++    private static PlainText parse(String source) {
++        return PlainText.builder().sourcePath(Path.of("input.txt")).text(source).build();
++    }
++    private static Recipe finder() {
++        try {
++            try {
++                return Find.class.getConstructor(String.class, Boolean.class, Boolean.class, Boolean.class,
++                        Boolean.class, String.class).newInstance("^old$", true, true, false, false, null);
++            } catch (NoSuchMethodException modern) {
++                return Find.class.getConstructor(String.class, Boolean.class, Boolean.class, Boolean.class,
++                        Boolean.class, String.class, Boolean.class, Integer.class)
++                        .newInstance("^old$", true, true, false, false, null, null, null);
++            }
++        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
++    }
++    private static RecipePlan single(String name, String input, String output) {
++        return RecipePlan.capture(sha256(input), CONTEXT, sha256(output), List.of(
++                new RecipePlan.Step("only", name, List.of(), Map.of())));
++    }
++    @Test void markerOnlySearchCannotCountAsSourceEdit() {
++        var runner = new RecipeReplay(Map.of(Find.class.getName(), options -> finder()));
++        var plan = single(Find.class.getName(), "old", "~~>old");
++        assertEquals("~~>old", runner.check(plan, CONTEXT, "old", RequiredSourceEditTest::parse));
++        var refusal = assertThrows(IllegalStateException.class,
++                () -> runner.checkEach(plan, CONTEXT, "old", RequiredSourceEditTest::parse));
++        assertTrue(refusal.getMessage().contains("only"));
++    }
++    @Test void actualSourceCanLiterallyContainMarkerCharacters() {
++        var runner = new RecipeReplay(Map.of(FindAndReplace.class.getName(), options ->
++                new FindAndReplace("old", "~~>new", false, true, null, null, null)));
++        assertEquals("~~>new", runner.checkEach(single(FindAndReplace.class.getName(), "old", "~~>new"),
++                CONTEXT, "old", RequiredSourceEditTest::parse));
++    }
++    @Test void realEditWithDiagnosticMarkerDoesNotMaterializeAnnotationAsSource() {
++        var name = MarkedEdit.class.getName();
++        var runner = new RecipeReplay(Map.of(name, options -> new MarkedEdit()));
++        var sourcePlan = single(name, "old", "new");
++        assertEquals("new", runner.checkEach(sourcePlan, CONTEXT, "old", RequiredSourceEditTest::parse));
++        var wrongDigest = single(name, "old", "~~>new");
++        assertThrows(IllegalStateException.class,
++                () -> runner.checkEach(wrongDigest, CONTEXT, "old", RequiredSourceEditTest::parse));
++    }
++    @Test void diagnosticRenderingCannotMasqueradeAsParsedInput() {
++        var runner = new RecipeReplay(Map.of(FindAndReplace.class.getName(), options ->
++                fail("Factory must not execute if parser supplied a rendered marker")));
++        var plan = single(FindAndReplace.class.getName(), "~~>old", "new");
++        assertThrows(IllegalArgumentException.class, () ->
++                runner.checkEach(plan, CONTEXT, "~~>old", ignored -> SearchResult.found(parse("old"))));
++    }
++    public static final class MarkedEdit extends Recipe {
++        @Override public String getDisplayName() { return "Marked write"; }
++        @Override public String getDescription() { return "Replace a source atom and attach a search marker."; }
++        @Override public TreeVisitor<?, ExecutionContext> getVisitor() {
++            return new PlainTextVisitor<ExecutionContext>() {
++                @Override public PlainText visitText(PlainText text, ExecutionContext ctx) {
++                    return text.getText().equals("old") ? SearchResult.found(text.withText("new")) : text;
++                }
++            };
++        }
++    }
++}
+diff --git a/RECIPE_DAG_REPLAY.md b/RECIPE_DAG_REPLAY.md
+--- a/RECIPE_DAG_REPLAY.md
++++ b/RECIPE_DAG_REPLAY.md
+@@ -95,13 +95,17 @@
+ 
+ ## Required edits
+ 
+-Choose `RecipeReplay.checkEach` when every recorded occurrence promises a
+-visible edit. A type rename can succeed while a stale method matcher does
++Choose `RecipeReplay.checkEach` when every recorded occurrence promises an
++actual source-text edit (not merely rendered diagnostic markers). A type rename can succeed while a stale method matcher does
+ nothing. A final digest of that partial change alone cannot distinguish
+ this failure. The strict runner rejects it and reports the occurrence ID.
+-It reparses after each edit for fresh attribution, checks the final bytes,
+-then requires every step to abstain on the final source. The host must bind
+-this policy into its provider revision when caching results.
++It prints edits using the existing OpenRewrite marker-suppressed printer, preserving
++real source bytes including literal marker-like text. It refuses a marker-only step,
++reparses only source text after each edit for fresh attribution, checks the final
++source digest, then requires every step to abstain on the final source. It also
++refuses parser output where diagnostic rendering masquerades as input text.
++The host must bind this revised policy into its provider revision when caching
++results; a prior rendered-marker digest is not a strict source-edit receipt.
+ 
+ Use `check` for composite semantics such as conditional steps or markers
+ shared within a pass. It continues to validate the final result as a whole.

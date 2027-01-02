@@ -37,6 +37,31 @@ class RecipeIndexTest {
     }
 
     @Test
+    void excludedSiblingCannotSupplyEvidenceForAFilterOnlyTag() {
+        var leaves = new RecipeIndex.Appender();
+        leaves.append(new Document("a", "migration", Set.of("Java", "boundary.heading")), false);
+        var query = new Query("migration java", Set.of(), Set.of(), Set.of("boundary.java"), 1);
+        var expected = List.of(new Hit("a", 500, Set.of()));
+        assertEquals(expected, leaves.search(query, id -> 0));
+
+        leaves.append(new Document("b", "java", Set.of("Java", "boundary.java")), false);
+        assertEquals(expected, leaves.search(query, id -> 0));
+    }
+
+    @Test
+    void explicitFiltersAndScoredTagsStillExplainTheirOwnHits() {
+        var leaves = new RecipeIndex.Appender();
+        leaves.append(new Document("a", "java", Set.of("Java", "boundary.heading")), false);
+        leaves.append(new Document("b", "migration", Set.of("Java")));
+        var text = new Query("java", Set.of(), Set.of(), Set.of(), 2);
+        assertEquals(List.of(new Hit("a", 1000, Set.of()), new Hit("b", 1000, Set.of("java"))),
+                leaves.search(text, id -> 0));
+        var filtered = new Query("java", Set.of("JAVA"), Set.of("boundary.heading"), Set.of(), 2);
+        assertEquals(List.of(new Hit("a", 1000, Set.of("java", "boundary.heading"))),
+                leaves.search(filtered, id -> 0));
+    }
+
+    @Test
     void normalizedSpacesAllowTagOnlyQueriesButNeverUnfilteredEnumeration() {
         String spaces = "\u00a0\u2007\u202f";
         assertEquals(index.search("", Set.of("java"), 2), index.search(spaces, Set.of("java"), 2));
