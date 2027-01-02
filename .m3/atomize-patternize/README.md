@@ -20,7 +20,7 @@ export SYNEXIA_ATOM_PATTERN_RECIPE=com.synexia.m3.EveryModuleAtomPatternApplicat
 
 ## Bootstrap an unbound repository
 
-A rollout branch may intentionally contain only the shared runner/readme/bootstrap/attempt-lock scripts and no
+A rollout branch may intentionally contain only the shared runner/readme/bootstrap/attempt-lock/receipt-state scripts and no
 `inventory.tsv` yet. Bind that repository's current ordinary Java/POM bytes first:
 
 ```sh
@@ -37,6 +37,14 @@ SYNEXIA_REBIND_INVENTORY=1 bash .m3/atomize-patternize/bootstrap.sh
 ```
 
 A normal run still fails closed when source/POM bytes drift from the bound inventory.
+
+An admitted bootstrap (including an identical rebind or a failed traversal after
+admission) invalidates any existing current receipt with exactly one
+`analysisStatus=NOT_RUN` before touching the shared manifest. It does not claim
+analysis evidence for the new binding. First bootstrap without a prior receipt
+does not create one. An unadmitted bootstrap (inventory already exists without
+rebind permission, lock contention or lock failure) leaves the receipt untouched.
+An unsuccessful scan leaves the previous inventory in place; rerun explicitly.
 
 ## Content-bound execution
 
@@ -61,7 +69,19 @@ The current invocation publishes exactly one terminal analysis status. Before
 the selected recipe starts it remains `NOT_RUN`; after a nonzero recipe
 invocation it records `FAIL` while preserving the command's exit status;
 successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
-The completed receipt is staged and renamed only after status is attached.
+The reset and completed receipt are staged and renamed in the same directory.
+Reset preserves ordinary permission bits (or the initial umask), refuses a
+symbolic link or nonordinary receipt with `M3_RECEIPT_NOT_ORDINARY` and refuses
+a failed reset with `M3_RECEIPT_RESET_FAILED` before other shared writes. A failed
+final rename, including a directory at the receipt path, is
+`M3_RECEIPT_PUBLICATION_FAILED`, not success. A failed reset cannot certify any
+old receipt: the nonzero invocation exit is authoritative.
+
+The free-form recipe, recipe artifact and plugin version values must each fit
+one TSV field, with no tab, CR or LF. A violation emits
+`M3_RECEIPT_FIELD_CONTROL_CHARACTER:<field>` without logging the value,
+leaves an explicit NOT_RUN receipt and never calls Maven. Unused Maven version
+settings are not evaluated for a no-Java scan.
 Bootstrap and run share an exclusive, nonblocking advisory lock on the
 existing rollout directory. The admitted attempt retains that descriptor through
 preflight, analysis, postflight, cleanup and receipt publication. A cooperating
@@ -137,7 +157,7 @@ python3 .m3/atomize-patternize/test_scan_failure.py
 ```
 
 The fixture runs both actual shell entry points on temporary repositories, including partial
-traversal, stale receipt, healthy replay, all four contention pairings, process-group death and lock acquisition failure cases. It does not install or invoke an external recipe.
+traversal, stale receipt, healthy replay, all four contention pairings, process-group death, lock acquisition failure, admitted rebind receipt invalidation, receipt grammar and publication failure cases. It does not install or invoke an external recipe.
 
 ## Run
 

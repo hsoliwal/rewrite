@@ -7,6 +7,7 @@ repo="$(cd "$here/../.." && pwd)"
 target="$repo/.m3/target/atomize-patternize"
 inventory="$here/inventory.tsv"
 manifest="$target/source-files.tsv"
+receipt="$target/execution-receipt.tsv"
 
 fail() {
   printf '%s\n' "$1" >&2
@@ -20,6 +21,11 @@ if [[ -e "$inventory" && "${SYNEXIA_REBIND_INVENTORY:-0}" != 1 ]]; then
   fail "M3_PLAN_INVENTORY_ALREADY_EXISTS set SYNEXIA_REBIND_INVENTORY=1 to replace"
 fi
 mkdir -p "$target"
+source "$here/receipt-state.sh"
+# Initial bootstrap has no analysis receipt; rebind invalidates an existing one.
+if [[ -e "$receipt" || -L "$receipt" ]]; then
+  reset_analysis_receipt "$receipt"
+fi
 
 body="$target/source-files.body"
 sorted="$target/source-files.sorted"
