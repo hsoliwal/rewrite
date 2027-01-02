@@ -302,6 +302,9 @@ score or repeated observation overrides these gates.
 
 ## Optional descriptor exchange
 
+See also the [combined discovery and OR1 checks](src/it/README.md) and
+[task journal convergence](JOURNAL-INTEGRITY.md).
+
 [The public discovery index in PR 34](https://github.com/hsoliwal/rewrite/pull/34)
 indexes recipe descriptors by category and tag. The optional adapter in
 `src/it` exports the executable plan as a descriptor root and ordered children.

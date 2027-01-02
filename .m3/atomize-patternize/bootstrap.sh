@@ -67,9 +67,9 @@ while IFS= read -r -d '' file; do
   fi
 
   bytes="$(wc -c < "$file" | tr -d '[:space:]')"
-  sha="$(sha256sum -- "$file" | awk '{print $1}')"
+  sha="$(sha256sum < "$file" | awk '{print $1}')"
   bytes_again="$(wc -c < "$file" | tr -d '[:space:]')"
-  sha_again="$(sha256sum -- "$file" | awk '{print $1}')"
+  sha_again="$(sha256sum < "$file" | awk '{print $1}')"
   [[ "$bytes" == "$bytes_again" && "$sha" == "$sha_again" ]] ||     fail "M3_SOURCE_CHANGED_DURING_SCAN:$rel"
   printf '%s\t%s\t%s\t%s\n' "$kind" "$rel" "$bytes_again" "$sha_again" >> "$body"
 done < "$scan"
@@ -84,7 +84,7 @@ LC_ALL=C sort -u "$poms_file" -o "$poms_file"
 LC_ALL=C sort -u "$roots_file" -o "$roots_file"
 LC_ALL=C sort -u "$all_files" -o "$all_files"
 
-content_root="$(sha256sum -- "$manifest" | awk '{print $1}')"
+content_root="$(sha256sum < "$manifest" | awk '{print $1}')"
 content_files="$(( $(wc -l < "$manifest") - 1 ))"
 java_files="$(awk -F $'\t' 'NR>1 && $1=="JAVA" {n++} END {print n+0}' "$manifest")"
 pom_files="$(awk -F $'\t' 'NR>1 && $1=="POM" {n++} END {print n+0}' "$manifest")"
