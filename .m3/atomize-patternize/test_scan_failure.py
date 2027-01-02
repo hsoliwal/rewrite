@@ -5,6 +5,9 @@ import os
 import hashlib
 from pathlib import Path
 import shutil
+import shlex
+import signal
+import time
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +20,7 @@ class ScanFailure(unittest.TestCase):
         self.root = Path(self.temp.name) / "repo"
         self.scripts = self.root / ".m3/atomize-patternize"
         self.scripts.mkdir(parents=True)
-        for name in ("run.sh", "bootstrap.sh"):
+        for name in ("run.sh", "bootstrap.sh", "attempt-lock.sh"):
             shutil.copyfile(BASE / name, self.scripts / name)
         self.target = self.root / ".m3/target/atomize-patternize"
         self.bin = Path(self.temp.name) / "bin"
@@ -27,6 +30,7 @@ class ScanFailure(unittest.TestCase):
         self.receipt = self.target / "execution-receipt.tsv"
 
     def tearDown(self):
+        self.doCleanups()
         self.temp.cleanup()
 
     def invoke(self, name):
@@ -439,6 +443,144 @@ class ScanFailure(unittest.TestCase):
         self.assert_manifest_digests()
         self.assert_status("PASS")
         self.assertTrue(calls.exists())
+
+    def hold_owner(self, entry, phase):
+        # A real process waits at a known callee, not an assumed scheduling delay.
+        marker = Path(self.temp.name) / "owner-started"
+        release = Path(self.temp.name) / "owner-release"
+        self.env.update(M3_TEST_ROLE="contender", M3_TEST_STARTED=str(marker),
+                        M3_TEST_RELEASE=str(release), SYNEXIA_REBIND_INVENTORY="1")
+        if phase == "maven":
+            hook = self.root / "mvnw"
+            tail = 'printf "%s\\n" "$M3_TEST_ROLE" >> "$M3_TEST_CALLS"\n'
+        else:
+            hook = self.bin / "find"
+            real_find = shutil.which("find")
+            tail = 'exec ' + shlex.quote(real_find) + ' "$@"\n'
+        hook.write_text(
+            '#!/bin/sh\nif [ "$M3_TEST_ROLE" = owner ]; then\n'
+            '  : > "$M3_TEST_STARTED"\n'
+            '  while [ ! -f "$M3_TEST_RELEASE" ]; do sleep 0.02; done\n'
+            'fi\n' + tail)
+        hook.chmod(0o755)
+        env = dict(self.env, M3_TEST_ROLE="owner")
+        owner = subprocess.Popen(["bash", str(self.scripts / entry)], env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, start_new_session=True)
+        self.addCleanup(self.stop_owner, owner, release)
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            if owner.poll() is not None or time.monotonic() > deadline:
+                self.fail("owner did not reach " + phase)
+            time.sleep(0.01)
+        print(f"scope={entry} callee={phase} phase=entered outcome=observed")
+        return owner, release
+
+    def stop_owner(self, owner, release):
+        release.touch()
+        try:
+            owner.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(owner.pid, signal.SIGKILL)
+            owner.communicate(timeout=10)
+
+    def contend(self, entry):
+        before = {p: p.read_bytes() for p in (self.inventory, self.receipt,
+                  self.target / "source-files.tsv") if p.exists()}
+        result = subprocess.run(["bash", str(self.scripts / entry)], env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        print(f"scope={entry} callee=attempt-lock phase=exit status={result.returncode} stderr={result.stderr.strip()!r}")
+        self.assertEqual(5, result.returncode)
+        self.assertIn("M3_ATTEMPT_BUSY", result.stderr)
+        for path, content in before.items():
+            self.assertEqual(content, path.read_bytes(), str(path))
+        if self.receipt not in before:
+            self.assertFalse(self.receipt.exists())
+
+    def assert_owner_finishes(self, owner, release):
+        release.touch()
+        out, err = owner.communicate(timeout=10)
+        print(f"scope=owner phase=exit status={owner.returncode} stdout={out.strip()!r} stderr={err.strip()!r}")
+        self.assertEqual(0, owner.returncode, err)
+
+    def test_run_rejects_simultaneous_run_without_clobber(self):
+        calls = self.java_setup()
+        owner, release = self.hold_owner("run.sh", "maven")
+        self.assert_status("NOT_RUN")
+        self.contend("run.sh")
+        self.assertFalse(calls.exists())
+        self.assert_owner_finishes(owner, release)
+        self.assert_status("PASS")
+        self.assertEqual("owner\n", calls.read_text())
+
+    def test_run_rejects_simultaneous_rebind(self):
+        self.java_setup()
+        owner, release = self.hold_owner("run.sh", "maven")
+        self.contend("bootstrap.sh")
+        self.assert_owner_finishes(owner, release)
+        self.assert_status("PASS")
+
+    def test_rebind_rejects_simultaneous_run(self):
+        self.java_setup()
+        owner, release = self.hold_owner("bootstrap.sh", "find")
+        self.contend("run.sh")
+        self.assert_owner_finishes(owner, release)
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+
+    def test_rebind_rejects_simultaneous_rebind(self):
+        self.java_setup()
+        owner, release = self.hold_owner("bootstrap.sh", "find")
+        self.contend("bootstrap.sh")
+        self.assert_owner_finishes(owner, release)
+        self.assertEqual(0, self.invoke("bootstrap.sh").returncode)
+
+    def test_owner_group_death_releases_lock(self):
+        self.java_setup()
+        owner, release = self.hold_owner("run.sh", "maven")
+        self.contend("run.sh")
+        os.killpg(owner.pid, signal.SIGKILL)
+        owner.communicate(timeout=10)
+        self.assertEqual(-signal.SIGKILL, owner.returncode)
+        release.touch()
+        self.assert_status("NOT_RUN")
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        self.assert_status("PASS")
+
+    def test_lock_error_does_not_replace_receipt_or_manifest(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        before = [p.read_bytes() for p in (self.inventory, self.receipt, self.target / "source-files.tsv")]
+        hook = self.bin / "flock"
+        hook.write_text("#!/bin/sh\nexit 74\n")
+        hook.chmod(0o755)
+        self.env["SYNEXIA_REBIND_INVENTORY"] = "1"
+        for entry in ("run.sh", "bootstrap.sh"):
+            result = self.invoke(entry)
+            self.assertEqual(4, result.returncode)
+            self.assertIn("M3_ATTEMPT_LOCK_FAILED", result.stderr)
+            self.assertEqual(before, [p.read_bytes() for p in
+                             (self.inventory, self.receipt, self.target / "source-files.tsv")])
+        hook.unlink()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+
+
+
+    def test_missing_flock_fails_closed_before_shared_writes(self):
+        self.java_setup()
+        self.assertEqual(0, self.invoke("run.sh").returncode)
+        paths = (self.inventory, self.receipt, self.target / "source-files.tsv")
+        before = [p.read_bytes() for p in paths]
+        (self.bin / "dirname").symlink_to(shutil.which("dirname"))
+        env = dict(self.env, PATH=str(self.bin), SYNEXIA_REBIND_INVENTORY="1")
+        for entry in ("run.sh", "bootstrap.sh"):
+            result = subprocess.run([shutil.which("bash"), str(self.scripts / entry)],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            print(f"scope={entry} callee=attempt-lock phase=missing-tool status={result.returncode} stderr={result.stderr.strip()!r}")
+            self.assertEqual(4, result.returncode)
+            self.assertIn("M3_ATTEMPT_LOCK_UNAVAILABLE", result.stderr)
+            self.assertEqual(before, [p.read_bytes() for p in paths])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

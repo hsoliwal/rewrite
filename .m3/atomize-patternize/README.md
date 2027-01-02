@@ -20,7 +20,7 @@ export SYNEXIA_ATOM_PATTERN_RECIPE=com.synexia.m3.EveryModuleAtomPatternApplicat
 
 ## Bootstrap an unbound repository
 
-A rollout branch may intentionally contain only the shared runner/readme/bootstrap scripts and no
+A rollout branch may intentionally contain only the shared runner/readme/bootstrap/attempt-lock scripts and no
 `inventory.tsv` yet. Bind that repository's current ordinary Java/POM bytes first:
 
 ```sh
@@ -62,7 +62,22 @@ the selected recipe starts it remains `NOT_RUN`; after a nonzero recipe
 invocation it records `FAIL` while preserving the command's exit status;
 successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
 The completed receipt is staged and renamed only after status is attached.
-This is a single-invocation contract, not a concurrency/locking guarantee.
+Bootstrap and run share an exclusive, nonblocking advisory lock on the
+existing rollout directory. The admitted attempt retains that descriptor through
+preflight, analysis, postflight, cleanup and receipt publication. A cooperating
+contender exits 5 with `M3_ATTEMPT_BUSY` before touching the inventory, manifest or
+receipt; the current receipt belongs to the admitted owner, not the contender.
+Retry after the owner exits. A missing `flock` fails closed with
+`M3_ATTEMPT_LOCK_UNAVAILABLE`; other acquisition failures emit
+`M3_ATTEMPT_LOCK_FAILED` (exit 4). No lockfile or PID-based stale-lock cleanup
+is needed; inherited descriptors keep the lock until the last owner closes it.
+
+This requires Bash and util-linux `flock` on a filesystem supporting advisory
+directory locks. Only cooperating invocations using the same directory inode
+are serialized. This is not a guarantee against external file writers, directory
+replacement, non-cooperating older scripts, cross-host filesystems, abrupt partial
+artifact writes, or wrappers retaining inherited descriptors after the runner exits.
+A killed analysis is not a successful analysis; rerun explicitly.
 
 The runner reads one inventory snapshot, validates its exact BOOTSTRAP_V1
 record roster and independently recomputes the structural and bound roots
@@ -122,7 +137,7 @@ python3 .m3/atomize-patternize/test_scan_failure.py
 ```
 
 The fixture runs both actual shell entry points on temporary repositories, including partial
-traversal, stale receipt and healthy replay cases. It does not install or invoke an external recipe.
+traversal, stale receipt, healthy replay, all four contention pairings, process-group death and lock acquisition failure cases. It does not install or invoke an external recipe.
 
 ## Run
 
