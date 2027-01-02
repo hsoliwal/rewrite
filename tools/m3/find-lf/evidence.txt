@@ -1,0 +1,65 @@
+hsoliwal/rewrite 294cb4f5168ece0ab46a0483b8301f2fafdc2c5a (main)
+Observed with OpenJDK 21 and published OpenRewrite 8.90.4 dependencies, 2026-12-30.
+Run sh tools/m3/find-lf/check.sh from the candidate checkout to replay.
+Scope: RewriteTest → Find.getVisitor → processMatches → truncateContext → TextMatches.
+The first match may begin with a line terminator. Start the backward lookup strictly before that match, just as later matches advance only on a strictly earlier newline.
+Proof: exact source pair compiled against pinned binary dependencies with annotation processing, JUnit and RewriteTest. No full Gradle build, repository history audit or CI. Existing Apache-2.0 headers retained.
+Setup fixes before collecting the comparison: expanded javac class path and added Byte Buddy for AssertJ. The wrapper was assembled from the successful commands and has not been run against a complete checkout.
+{"phase": "entry", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find", "source": "8c86a6b337c3d0d766be5a133282e4cea5c62bcd"}
+{"phase": "entry", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest", "source": "aebe8e54644cecf80b0917c42ba0f619e9803f56"}
+{"output": "791e86eafefc5e233b0546a8abf96e1e7eaa8379", "phase": "exit", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find"}
+{"output": "20dfa8db88d6d89b4b47a6f72fd3b95410d5dfda", "phase": "exit", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest"}
+{"phase": "entry", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find", "source": "791e86eafefc5e233b0546a8abf96e1e7eaa8379"}
+{"phase": "fixed-point", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find"}
+{"phase": "entry", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest", "source": "20dfa8db88d6d89b4b47a6f72fd3b95410d5dfda"}
+{"phase": "fixed-point", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest"}
+BEFORE (original Find.java, updated FindTest.java)
+
+Failures (1):
+  JUnit Jupiter:FindTest:matchBeginningWithLineFeed()
+    MethodSource [className = 'org.openrewrite.text.FindTest', methodName = 'matchBeginningWithLineFeed', methodParameterTypes = '']
+    => java.lang.AssertionError: Failed to parse sources or run recipe
+       org.openrewrite.test.RewriteTest.lambda$defaultExecutionContext$14(RewriteTest.java:722)
+       org.openrewrite.scheduling.RecipeRunCycle.handleError(RecipeRunCycle.java:823)
+       org.openrewrite.scheduling.RecipeRunCycle.lambda$editSource$10(RecipeRunCycle.java:479)
+       org.openrewrite.scheduling.RecipeStack.reduce(RecipeStack.java:73)
+       org.openrewrite.scheduling.RecipeRunCycle.editSource(RecipeRunCycle.java:362)
+       [...]
+     Caused by: java.lang.IndexOutOfBoundsException: Range [9, 8) out of bounds for length 18
+       java.base/jdk.internal.util.Preconditions$3.apply(Preconditions.java:71)
+       java.base/jdk.internal.util.Preconditions$3.apply(Preconditions.java:68)
+       java.base/jdk.internal.util.Preconditions$4.apply(Preconditions.java:213)
+       java.base/jdk.internal.util.Preconditions$4.apply(Preconditions.java:210)
+       java.base/jdk.internal.util.Preconditions.outOfBounds(Preconditions.java:98)
+       [...]
+
+Test run finished after 1428 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[        17 tests found           ]
+[         0 tests skipped         ]
+[        17 tests started         ]
+[         0 tests aborted         ]
+[        16 tests successful      ]
+[         1 tests failed          ]
+
+AFTER (updated Find.java, updated FindTest.java)
+
+Test run finished after 1290 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[        17 tests found           ]
+[         0 tests skipped         ]
+[        17 tests started         ]
+[         0 tests aborted         ]
+[        17 tests successful      ]
+[         0 tests failed          ]
+

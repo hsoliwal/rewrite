@@ -184,7 +184,7 @@ public class Find extends Recipe {
 
                                 // For the first match, search backwards
                                 if (isFirstMatch.get()) {
-                                    lastNewLineIndex.set(fullText.lastIndexOf('\n', matchStart));
+                                    lastNewLineIndex.set(fullText.lastIndexOf('\n', matchStart - 1));
                                     nextNewLineIndex.set(fullText.indexOf('\n', lastNewLineIndex.get() + 1));
                                     isFirstMatch.set(false);
                                 } else if (nextNewLineIndex.get() != -1 && nextNewLineIndex.get() < matchStart) {

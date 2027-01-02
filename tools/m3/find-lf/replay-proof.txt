@@ -1,0 +1,23 @@
+2026-12-30 | FindLF isolated wrapper replay | OpenJDK 21
+Source pin 294cb4f5168ece0ab46a0483b8301f2fafdc2c5a (hsoliwal/rewrite main)
+A temporary two-file repository mapped that ref via local refs/replace to the exact two input blobs. No full commit history was fetched. A PATH-local curl adapter copied pre-fetched artifacts. Unmodified check.sh verified all 34 SHA-256 checks.
+Commands from the isolated root after fixture setup
+python3 tools/m3/find-lf/correct.py .
+sh tools/m3/find-lf/check.sh
+git diff --check
+Original and corrected blob IDs, fixed points and JUnit output
+{"phase": "entry", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find", "source": "8c86a6b337c3d0d766be5a133282e4cea5c62bcd"}
+{"phase": "entry", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest", "source": "aebe8e54644cecf80b0917c42ba0f619e9803f56"}
+{"output": "791e86eafefc5e233b0546a8abf96e1e7eaa8379", "phase": "exit", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find"}
+{"output": "20dfa8db88d6d89b4b47a6f72fd3b95410d5dfda", "phase": "exit", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest"}
+{"phase": "fixed-point", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "Find"}
+{"phase": "fixed-point", "recipe": "FindLF", "revision": "294cb4f5168ece0ab46a0483b8301f2fafdc2c5a", "scope": "FindTest"}
+  JUnit Jupiter:FindTest:matchBeginningWithLineFeed()
+     Caused by: java.lang.IndexOutOfBoundsException: Range [9, 8) out of bounds for length 18
+[        16 tests successful      ]
+[         1 tests failed          ]
+[        17 tests successful      ]
+[         0 tests failed          ]
+PASS wrapper exited 0, candidate matched byte for byte, whitespace clean.
+PASS negative control: one added newline in candidate made the wrapper exit 1 at cmp.
+NOT_RUN remote downloads in wrapper, full Gradle suite, hosted CI.
