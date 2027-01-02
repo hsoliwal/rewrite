@@ -24,6 +24,7 @@ import org.openrewrite.marker.SearchResult;
 import org.openrewrite.quark.Quark;
 import org.openrewrite.remote.Remote;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static java.util.Objects.requireNonNull;
@@ -45,7 +46,7 @@ public class FindAndReplace extends Recipe {
     String find;
 
     @Option(displayName = "Replace",
-            description = "The replacement text for `find`. This snippet can be multiline.",
+            description = "The replacement text can be multiline. Dollar signs and backslashes are literal unless regex is enabled.",
             example = "denylist",
             required = false)
     @Nullable
@@ -109,9 +110,6 @@ public class FindAndReplace extends Recipe {
                 }
                 PlainText plainText = PlainTextParser.convert(sourceFile);
                 String replacement = replace == null ? "" : replace;
-                if (!Boolean.TRUE.equals(regex)) {
-                    replacement = replacement.replace("$", "\\$");
-                }
 
                 String newText;
                 if (!Boolean.TRUE.equals(regex) && Boolean.TRUE.equals(caseSensitive)) {
@@ -121,6 +119,7 @@ public class FindAndReplace extends Recipe {
                     int patternOptions = 0;
                     if (!Boolean.TRUE.equals(regex)) {
                         patternOptions |= Pattern.LITERAL;
+                        replacement = Matcher.quoteReplacement(replacement);
                     }
                     if (!Boolean.TRUE.equals(caseSensitive)) {
                         patternOptions |= Pattern.CASE_INSENSITIVE;

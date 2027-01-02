@@ -51,6 +51,12 @@ The execution snapshot is retained under `.m3/target/atomize-patternize/`:
 - `execution-receipt.tsv` — structural/content/bound roots and selected recipe artifact,
 - OpenRewrite/Maven output — analysis evidence only.
 
+An unsuccessful file traversal refuses with `M3_SOURCE_SCAN_FAILED` even when its partial output
+matches a previous inventory. No new inventory is bound from such a scan. The current run receipt
+starts with `analysisStatus=NOT_RUN`, so a failed preflight cannot leave a previous successful
+analysis status as the current result. The content scope remains ordinary Java and POM files;
+this is not Kotlin, Gradle, or whole-repository coverage.
+
 Generated/build/vendor trees remain excluded. File names containing tab, CR, or LF are refused by
 the generator because this evidence format is deliberately line-oriented and exact.
 
@@ -65,6 +71,15 @@ export SYNEXIA_RECIPE_VERSION=<installed-version>
 
 A repository with no Java source is content-verified first and then exits cleanly with
 `NO_JAVA_SOURCE_ROOTS`; it does not require Maven or a recipe artifact.
+
+## Regression fixture
+
+```sh
+python3 .m3/atomize-patternize/test_scan_failure.py
+```
+
+The fixture runs both actual shell entry points on temporary repositories, including partial
+traversal, stale receipt and healthy replay cases. It does not install or invoke an external recipe.
 
 ## Run
 
