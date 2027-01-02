@@ -238,8 +238,8 @@ finish_analysis() {
   postflight="$(mktemp "$target/postflight.XXXXXX")"
   snapshot_sources "$postflight"
   current_root="$(sha256sum -- "$postflight" | awk '{print $1}')"
-  [[ "$current_root" == "$content_root" ]] || fail "M3_POSTFLIGHT_CONTENT_DRIFT"
-  cmp -s -- "$postflight" "$manifest" || fail "M3_POSTFLIGHT_MANIFEST_DRIFT"
+  [[ "$current_root" == "$content_root" ]] || fail "M3_POSTFLIGHT_CONTENT_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"
+  cmp -s -- "$postflight" "$manifest" || fail "M3_POSTFLIGHT_MANIFEST_DRIFT M3_SOURCE_CHANGED_DURING_ANALYSIS"
   cmp -s -- "$inventory_snapshot" "$here/inventory.tsv" || fail "M3_POSTFLIGHT_INVENTORY_DRIFT"
   analysis_status=PASS
 }

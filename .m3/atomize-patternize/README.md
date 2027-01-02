@@ -81,7 +81,10 @@ and exits nonzero. The postflight scan leaves the initial manifest in
 place. For example, adding a Java file during analysis produces
 `M3_POSTFLIGHT_CONTENT_DRIFT` even if the wrapper exits zero. Inspect
 the change and restore the intended inputs or explicitly rebind them
-before retrying. Failed invocations still return the Maven exit code.
+before retrying. Changes to the manifest or selected source also keep the
+general diagnostic `M3_SOURCE_CHANGED_DURING_ANALYSIS`. The inventory has a
+separate `M3_POSTFLIGHT_INVENTORY_DRIFT` diagnostic. If Maven fails, its exit
+code takes precedence and the extra scan does not run.
 
 This adds one complete scan per successful analysis. The checks compare
 two observations. They cannot detect changes reverted between scans or
