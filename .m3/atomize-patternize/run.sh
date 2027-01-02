@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve the documented relative command in this checkout, even with CDPATH.
+here="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 target="$repo/.m3/target/atomize-patternize"
 inventory="$here/inventory.tsv"
@@ -30,11 +31,31 @@ sorted="$target/source-files.sorted"
 scan="$(mktemp "$target/source-scan.XXXXXX")"
 # Keep the current status explicit until a complete receipt can be published.
 postflight=''
-receipt_stage=''
+receipt_rows=()
+receipt_mode=''
 envelope_stage=''
 inventory_snapshot=''
 receipt_ready=0
 analysis_status=NOT_RUN
+# WHAT: Publish exactly one complete result from the current run.
+# HOW: Keep the verified rows in the owning shell until every wrapper returns.
+# WHY: Build cleanup may remove temporary files before a status is appended.
+# IN: Validated TSV rows, original permissions and the final analysis status.
+# OUT: Atomic receipt replacement, or an explicit failure before success.
+# EFFECTS: One same-directory temporary file and a single rename.
+# COST: At most nine retained rows and a terminal status, independent of roots.
+# EXAMPLE: A failed wrapper still records the bound root and its FAIL status.
+publish_receipt() {
+  local stage
+  stage="$(mktemp "$target/execution-receipt.XXXXXX")" || fail "M3_RECEIPT_PUBLICATION_FAILED"
+  if ! printf '%s\n' "${receipt_rows[@]}" $'analysisStatus\t'"$analysis_status" > "$stage" ||
+     ! chmod "$receipt_mode" "$stage" ||
+     ! mv -fT -- "$stage" "$receipt"; then
+    rm -f -- "$stage"
+    fail "M3_RECEIPT_PUBLICATION_FAILED"
+  fi
+}
+
 finish_receipt() {
   local rc=$?
   trap - EXIT
@@ -42,19 +63,11 @@ finish_receipt() {
   if [[ -n "$envelope_stage" ]]; then rm -f -- "$envelope_stage"; fi
   if [[ -n "$postflight" ]]; then rm -f -- "$postflight"; fi
   if [[ -n "$inventory_snapshot" ]]; then rm -f -- "$inventory_snapshot"; fi
-  if [[ -n "$receipt_stage" ]]; then
-    if ((receipt_ready)); then
-      if ((rc != 0)) && [[ "$analysis_status" != NOT_RUN ]]; then
-        analysis_status=FAIL
-      fi
-      if ! printf 'analysisStatus\t%s\n' "$analysis_status" >> "$receipt_stage" ||
-         ! mv -fT -- "$receipt_stage" "$receipt"; then
-        rm -f -- "$receipt_stage"
-        fail "M3_RECEIPT_PUBLICATION_FAILED"
-      fi
-    else
-      rm -f -- "$receipt_stage"
+  if ((receipt_ready)); then
+    if ((rc != 0)) && [[ "$analysis_status" != NOT_RUN ]]; then
+      analysis_status=FAIL
     fi
+    publish_receipt
   fi
   exit "$rc"
 }
@@ -197,17 +210,16 @@ bound_root="$(
   fail "M3_BOUND_ROOT_DRIFT"
 
 require_receipt_field recipe "$recipe"
-receipt_stage="$(mktemp "$target/execution-receipt.XXXXXX")"
-chmod --reference="$receipt" "$receipt_stage"
-{
-  printf 'kind\tvalue\n'
-  printf 'mode\t%s\n' "$mode"
-  printf 'contentRoot\t%s\n' "$content_root"
-  printf 'contentFiles\t%s\n' "$content_files"
-  printf 'inventoryRoot\t%s\n' "$plan_root"
-  printf 'boundRoot\t%s\n' "$bound_root"
-  printf 'recipe\t%s\n' "$recipe"
-} > "$receipt_stage"
+receipt_mode="$(stat -c '%a' -- "$receipt")" || fail "M3_RECEIPT_PUBLICATION_FAILED"
+receipt_rows=(
+  $'kind\tvalue'
+  $'mode\t'"$mode"
+  $'contentRoot\t'"$content_root"
+  $'contentFiles\t'"$content_files"
+  $'inventoryRoot\t'"$plan_root"
+  $'boundRoot\t'"$bound_root"
+  $'recipe\t'"$recipe"
+)
 receipt_ready=1
 
 if ((java_files == 0)); then
@@ -221,7 +233,7 @@ plugin="${SYNEXIA_REWRITE_PLUGIN_VERSION:-5.23.1}"
 artifact="com.synexia:synexia-openrewrite-recipes:${version}"
 require_receipt_field recipeArtifact "$artifact"
 require_receipt_field pluginVersion "$plugin"
-printf 'recipeArtifact\t%s\npluginVersion\t%s\n' "$artifact" "$plugin" >> "$receipt_stage"
+receipt_rows+=($'recipeArtifact\t'"$artifact" $'pluginVersion\t'"$plugin")
 
 if [[ -x "$repo/mvnw" ]]; then
   maven=("$repo/mvnw")
