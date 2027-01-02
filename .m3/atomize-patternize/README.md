@@ -64,6 +64,15 @@ successful unchanged inputs retain `PASS` or `NO_JAVA_SOURCE_ROOTS`.
 The completed receipt is staged and renamed only after status is attached.
 This is a single-invocation contract, not a concurrency/locking guarantee.
 
+The runner reads one inventory snapshot, validates its exact BOOTSTRAP_V1
+record roster and independently recomputes the structural and bound roots
+from the verified Java/POM manifest and historical inspectedFiles count.
+Declared POM/root rows and category counts must agree with the actual
+manifest before any recipe can start. A malformed or inconsistently
+rehashed plan is NOT_RUN. The historical inspectedFiles count is not an
+authenticated measurement of current non-Java files; changing those files
+does not invalidate the selected Java/POM content contract.
+
 Generated/build/vendor trees remain excluded. File names containing tab, CR, or LF are refused by
 the generator because this evidence format is deliberately line-oriented and exact.
 
