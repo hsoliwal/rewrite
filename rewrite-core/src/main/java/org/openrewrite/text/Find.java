@@ -28,9 +28,9 @@ import org.openrewrite.remote.Remote;
 import org.openrewrite.table.TextMatches;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -97,7 +97,7 @@ public class Find extends Recipe {
 
     @Option(displayName = "Context size for Datatable",
             description = "The number of characters to include in the datatable before and after the match. Default `0`, " +
-                          "`-1` indicates that the whole text should be used.",
+                          "`-1` includes the entire matching line or lines, without marker decorations.",
             required = false,
             example = "50")
     @Nullable
@@ -116,6 +116,11 @@ public class Find extends Recipe {
 
     @Override
     public TreeVisitor<?, ExecutionContext> getVisitor() {
+        return searchVisitor(true);
+    }
+
+    /** The multiselect variant marks the same spans without publishing a data table. */
+    TreeVisitor<?, ExecutionContext> searchVisitor(boolean recordMatches) {
 
         TreeVisitor<?, ExecutionContext> visitor = new TreeVisitor<Tree, ExecutionContext>() {
 
@@ -143,137 +148,116 @@ public class Find extends Recipe {
                 }
                 Pattern pattern = Pattern.compile(searchStr, patternOptions);
 
-                List<PlainText.Snippet> inputSnippets = ListUtils.concat(snippet(plainText.getText()), plainText.getSnippets());
-                List<PlainText.Snippet> newSnippets = new ArrayList<>();
-                boolean foundAnyMatch = false;
-                StringBuilder fullTextContext = new StringBuilder();
-
-                for (PlainText.Snippet snippet : inputSnippets) {
-                    // Skip snippets that already have a SearchResult marker - they've been processed by a previous Find
-                    if (snippet.getMarkers().findFirst(SearchResult.class).isPresent()) {
-                        newSnippets.add(snippet);
-                        fullTextContext.append(snippet.getText());
-                        continue;
+                List<PlainText.Snippet> input = ListUtils.concat(snippet(plainText.getText()), plainText.getSnippets());
+                String fullText = sourceText(input);
+                Matcher matcher = pattern.matcher(fullText).useAnchoringBounds(false).useTransparentBounds(true);
+                Set<Integer> markedPositions = zeroWidthResults(input);
+                List<PlainText.Snippet> output = new ArrayList<>();
+                boolean changed = false;
+                int offset = 0;
+                for (PlainText.Snippet part : input) {
+                    int end = offset + part.getText().length();
+                    // A region bounds consumption. Anchors and lookarounds still see the source document.
+                    if (part.getMarkers().findFirst(SearchResult.class).isPresent() ||
+                            !processMatches(part, matcher.region(offset, end), fullText, markedPositions, output,
+                                    sourceFile.getSourcePath().toString(), ctx)) {
+                        output.add(part);
+                    } else {
+                        changed = true;
                     }
-
-                    String snippetText = snippet.getText();
-                    Matcher matcher = pattern.matcher(snippetText);
-
-                    if (!matcher.find()) {
-                        // No match in this snippet, keep it as is
-                        newSnippets.add(snippet);
-                        fullTextContext.append(snippetText);
-                        continue;
-                    }
-
-                    foundAnyMatch = true;
-                    String sourceFilePath = sourceFile.getSourcePath().toString();
-
-                    // Calculate offset of current snippet in the full text
-                    int snippetOffset = fullTextContext.length();
-                    String fullText = fullTextContext + snippetText;
-
-                    AtomicInteger lastNewLineIndex = new AtomicInteger(-1);
-                    AtomicInteger nextNewLineIndex = new AtomicInteger(-1);
-                    AtomicBoolean isFirstMatch = new AtomicBoolean(true);
-
-                    List<PlainText.Snippet> matchedSnippets = processMatches(snippetText, matcher, sourceFilePath, ctx,
-                            (text) -> {
-                                int matchStart = matcher.start() + snippetOffset;
-                                int matchEnd = matcher.end() + snippetOffset;
-
-                                // For the first match, search backwards
-                                if (isFirstMatch.get()) {
-                                    lastNewLineIndex.set(fullText.lastIndexOf('\n', matchStart - 1));
-                                    nextNewLineIndex.set(fullText.indexOf('\n', lastNewLineIndex.get() + 1));
-                                    isFirstMatch.set(false);
-                                } else if (nextNewLineIndex.get() != -1 && nextNewLineIndex.get() < matchStart) {
-                                    // Advance lastNewLineIndex while before match start
-                                    while (nextNewLineIndex.get() != -1 && nextNewLineIndex.get() < matchStart) {
-                                        lastNewLineIndex.set(nextNewLineIndex.get());
-                                        nextNewLineIndex.set(fullText.indexOf('\n', lastNewLineIndex.get() + 1));
-                                    }
-                                }
-
-                                int startLine = lastNewLineIndex.get() + 1;
-                                int endLine = nextNewLineIndex.get() > matchEnd ? nextNewLineIndex.get() : fullText.indexOf('\n', matchEnd);
-                                if (endLine == -1) {
-                                    endLine = fullText.length();
-                                }
-
-                                return truncateContext(endLine, startLine, matchStart, matchEnd, fullText);
-                            });
-
-                    newSnippets.addAll(matchedSnippets);
-                    fullTextContext.append(snippetText);
+                    offset = end;
                 }
-
-                if (!foundAnyMatch) {
-                    return sourceFile;
-                }
-
-                return plainText.withText("").withSnippets(newSnippets);
+                return changed ? plainText.withText("").withSnippets(output) : sourceFile;
             }
 
             /**
-             * Process all matches in the given text and create snippets with SearchResult markers.
-             *
-             * @param text The text to search within
-             * @param matcher The matcher positioned at the first match (after find() has been called)
-             * @param sourceFilePath The path to the source file (for data table)
-             * @param ctx The execution context
-             * @param contextProvider Function to generate context string for data table from matched text
-             * @return A new list of snippets with matches marked
+             * Append the matches and gaps in one unmarked region. An untouched region retains
+             * its original snippet. Adjacent regions can share an empty match at the same offset.
              */
-            private List<PlainText.Snippet> processMatches(
-                    String text, Matcher matcher, String sourceFilePath, ExecutionContext ctx,
-                    java.util.function.Function<String, String> contextProvider) {
-                List<PlainText.Snippet> snippets = new ArrayList<>();
-                int previousEnd = 0;
-                do {
-                    int matchStart = matcher.start();
-                    if (matchStart > previousEnd) {
-                        snippets.add(snippet(text.substring(previousEnd, matchStart)));
+            private boolean processMatches(PlainText.Snippet original, Matcher matcher, String text,
+                                           Set<Integer> markedPositions,
+                                           List<PlainText.Snippet> output, String path, ExecutionContext ctx) {
+                int previousEnd = matcher.regionStart();
+                boolean found = false;
+                while (matcher.find()) {
+                    int start = matcher.start();
+                    int end = matcher.end();
+                    if (start == end && !markedPositions.add(start)) {
+                        continue;
                     }
-                    String matchedText = text.substring(matchStart, matcher.end());
-                    snippets.add(SearchResult.found(snippet(matchedText), Boolean.TRUE.equals(description) ? matchedText : null));
-                    previousEnd = matcher.end();
-                    String context = contextProvider.apply(matchedText);
-                    textMatches.insertRow(ctx, new TextMatches.Row(sourceFilePath, context));
-                } while (matcher.find());
-
-                if (previousEnd < text.length()) {
-                    snippets.add(snippet(text.substring(previousEnd)));
+                    // Keep the original identity and its markers once, at the original start.
+                    if (start > previousEnd) {
+                        String gap = text.substring(previousEnd, start);
+                        output.add(found ? snippet(gap) : original.withText(gap));
+                    } else if (!recordMatches) {
+                        output.add(snippet(""));
+                    }
+                    String matched = text.substring(start, end);
+                    PlainText.Snippet hit = !found && start == previousEnd ? original.withText(matched) : snippet(matched);
+                    output.add(SearchResult.found(hit, Boolean.TRUE.equals(description) ? matched : null));
+                    if (recordMatches) {
+                        textMatches.insertRow(ctx, new TextMatches.Row(path, context(text, start, end)));
+                    }
+                    previousEnd = end;
+                    found = true;
                 }
-                return snippets;
+                if (found && (previousEnd < matcher.regionEnd() || !recordMatches)) {
+                    output.add(snippet(text.substring(previousEnd, matcher.regionEnd())));
+                }
+                return found;
             }
 
-            private String truncateContext(int endLine, int startLine, int matchStart, int matchEnd, String fullText) {
-                int contextLength = contextSize == null ? 0 : contextSize;
-                int contextStart = contextLength == -1 ? startLine : matchStart - contextLength;
-                int contextEnd = contextLength == -1 ? endLine : matchEnd + contextLength;
-
-                StringBuilder sb = new StringBuilder();
-
-                if (contextStart > startLine) {
-                    sb.append("...");
+            /** Clip each side to its line before adding offsets, even for Integer.MAX_VALUE. */
+            private String context(String text, int start, int end) {
+                int limit = contextSize == null ? 0 : contextSize;
+                int left = start;
+                int right = end;
+                while (left > 0 && (limit == -1 || start - left < limit) && text.charAt(left - 1) != '\n') {
+                    left--;
                 }
-
-                sb.append(fullText, Math.max(contextStart, startLine), matchStart)
-                        .append("~~>")
-                        .append(fullText, matchStart, Math.min(contextEnd, endLine));
-
-                if (contextEnd < endLine) {
-                    sb.append("...");
+                while (right < text.length() && (limit == -1 || right - end < limit) && text.charAt(right) != '\n') {
+                    right++;
                 }
-
-                return sb.toString();
+                StringBuilder row = new StringBuilder();
+                if (left > 0 && text.charAt(left - 1) != '\n') {
+                    row.append("...");
+                }
+                row.append(text, left, start).append("~~>").append(text, start, right);
+                if (right < text.length() && text.charAt(right) != '\n') {
+                    row.append("...");
+                }
+                return row.toString();
             }
         };
         if (filePattern != null) {
             visitor = Preconditions.check(new FindSourceFiles(filePattern), visitor);
         }
         return visitor;
+    }
+
+    /** Build the marker-free context once, with no copy for an unsplit file. */
+    private static String sourceText(List<PlainText.Snippet> input) {
+        if (input.size() == 1) {
+            return input.get(0).getText();
+        }
+        StringBuilder text = new StringBuilder();
+        for (PlainText.Snippet part : input) {
+            text.append(part.getText());
+        }
+        return text.toString();
+    }
+
+    /** Keep an existing empty match stable across recipe cycles. */
+    private static Set<Integer> zeroWidthResults(List<PlainText.Snippet> input) {
+        Set<Integer> positions = new HashSet<>();
+        int offset = 0;
+        for (PlainText.Snippet part : input) {
+            if (part.getText().isEmpty() && part.getMarkers().findFirst(SearchResult.class).isPresent()) {
+                positions.add(offset);
+            }
+            offset += part.getText().length();
+        }
+        return positions;
     }
 
     private static PlainText.Snippet snippet(String text) {

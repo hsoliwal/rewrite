@@ -1,0 +1,56 @@
+{
+  "chunkChars": 96,
+  "slots": 32,
+  "workers": 2,
+  "query": {
+    "text": "migraiton",
+    "all": [
+      "java"
+    ],
+    "any": [
+      "collections"
+    ],
+    "exclude": [
+      "retired"
+    ],
+    "limit": 4
+  },
+  "passes": [
+    {
+      "move": "555230fda67b43072ace6817a0be386c6b87b92f28ac68c97a54422c900bb885",
+      "previous": "",
+      "sources": {
+        "type": "# Migration\nPASS ArrayList migrated to LinkedList.\n",
+        "method": "# Method\r\n⚙️ ERROR getFirst still throws on an empty queue.\r\nNOT_RUN manual review.\r\n"
+      },
+      "pins": {
+        "type": "5f39dfc3c6d0a6e092558975d94450ec24676369c4fc0f4a9cdd6cacff54d82d",
+        "method": "f3ec75ec1081ab890eaf306ee5b8db1961818d39f035d4e41b10a6e4d8f5f0b8"
+      }
+    },
+    {
+      "move": "555230fda67b43072ace6817a0be386c6b87b92f28ac68c97a54422c900bb885",
+      "previous": "last",
+      "sources": {
+        "type": "# Migration\nPASS ArrayList migrated to LinkedList.\n",
+        "method": "# Method\r\n⚙️ PASS peekFirst returns null on an empty queue.\r\n"
+      },
+      "pins": {
+        "type": "5f39dfc3c6d0a6e092558975d94450ec24676369c4fc0f4a9cdd6cacff54d82d",
+        "method": "6602be2756e4d7208b9140a9b869aacb05f02d3676b90e0b6b8df836b8e5cffc"
+      }
+    },
+    {
+      "move": "555230fda67b43072ace6817a0be386c6b87b92f28ac68c97a54422c900bb885",
+      "previous": "last",
+      "sources": {
+        "type": "# Migration\nPASS ArrayList migrated to LinkedList.\n",
+        "method": "# Method\r\n⚙️ PASS peekFirst returns null on an empty queue.\r\n"
+      },
+      "pins": {
+        "type": "5f39dfc3c6d0a6e092558975d94450ec24676369c4fc0f4a9cdd6cacff54d82d",
+        "method": "6602be2756e4d7208b9140a9b869aacb05f02d3676b90e0b6b8df836b8e5cffc"
+      }
+    }
+  ]
+}

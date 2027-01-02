@@ -1,0 +1,22 @@
+{
+  "terms": {
+    "text": "migraiton",
+    "all": [
+      "java"
+    ],
+    "any": [
+      "collections"
+    ],
+    "exclude": [
+      "retired"
+    ],
+    "limit": 5
+  },
+  "operations": [
+    "CHANGE_TYPE"
+  ],
+  "from": "java.util.ArrayList",
+  "to": "java.util.LinkedList",
+  "prerequisites": [],
+  "maxSteps": 1
+}

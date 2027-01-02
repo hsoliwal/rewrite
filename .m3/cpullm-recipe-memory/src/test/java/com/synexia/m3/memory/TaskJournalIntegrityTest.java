@@ -85,6 +85,24 @@ final class TaskJournalIntegrityTest {
     }
 
     @Test
+    void firstSubmissionDistinguishesBrokenHistoryFromAnEmptyStore() throws IOException {
+        Path broken = store.resolve("first-broken");
+        journal(broken, 2, 1, 0);
+        var expected = expectedAfterLookup(broken);
+        assertThrows(IOException.class, () -> new TaskMemory(broken).submit(TASK, CONTEXT, INPUT,
+                writer -> fail("Disconnected cycle reached proposal generation")));
+        assertEquals(expected, snapshot(broken));
+
+        Path empty = store.resolve("first-empty");
+        var expectedEmpty = expectedAfterLookup(empty);
+        var stop = new IOException("Proposal requested");
+        assertSame(stop, assertThrows(IOException.class, () -> new TaskMemory(empty).submit(
+                TASK, CONTEXT, INPUT, writer -> { throw stop; })));
+        assertEquals(expectedEmpty, snapshot(empty));
+        assertFalse(Files.exists(empty.resolve("tasks")));
+    }
+
+    @Test
     void cyclicOrBrokenPredecessorsRefuseWithoutMutatingHistory() throws IOException {
         int[][] cases = {{1}, {2, 1}, {2, 3, 1, 0}, {9}, {0, 1, 1}};
         for (int i = 0; i < cases.length; i++) {

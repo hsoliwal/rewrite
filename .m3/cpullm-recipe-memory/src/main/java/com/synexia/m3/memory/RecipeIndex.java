@@ -3,6 +3,7 @@ package com.synexia.m3.memory;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -33,6 +34,7 @@ public final class RecipeIndex {
             .thenComparing(Rank::id);
 
     private final List<Document> documents;
+    private final BitSet filterOnlyTags = new BitSet();
     private final Map<String, List<Integer>> byTag = new HashMap<>();
     private final Map<String, List<Integer>> byToken = new HashMap<>();
     private final Map<String, List<String>> byGram = new HashMap<>();
@@ -80,9 +82,14 @@ public final class RecipeIndex {
         private final RecipeIndex index = new RecipeIndex(List.of());
 
         void append(Document document) {
+            append(document, true);
+        }
+
+        /** Shared parent tags may filter a leaf without voting for every sibling. */
+        void append(Document document, boolean scoreTags) {
             int slot = index.documents.size();
             index.documents.add(document);
-            index.index(slot, document);
+            index.index(slot, document, scoreTags);
         }
 
         List<Hit> search(Query query, ToIntFunction<String> tier) {
@@ -99,15 +106,18 @@ public final class RecipeIndex {
             if (slot > 0 && this.documents.get(slot - 1).id().equals(document.id())) {
                 throw new IllegalArgumentException("Duplicate document id");
             }
-            index(slot, document);
+            index(slot, document, true);
         }
     }
 
-    private void index(int slot, Document document) {
+    private void index(int slot, Document document, boolean scoreTags) {
+        if (!scoreTags) {
+            filterOnlyTags.set(slot);
+        }
         Set<String> terms = indexedTokens(document.summary());
         for (String tag : document.tags()) {
             byTag.computeIfAbsent(tagKey(tag), key -> new ArrayList<>()).add(slot);
-            terms.addAll(indexedTokens(tag));
+            if (scoreTags) terms.addAll(indexedTokens(tag));
         }
         for (String term : terms) {
             List<Integer> postings = byToken.computeIfAbsent(term, key -> new ArrayList<>());
@@ -226,9 +236,11 @@ public final class RecipeIndex {
     private Hit explain(Rank rank, Set<String> all, Set<String> any, Set<String> matched) {
         Document document = documents.get(rank.slot());
         Set<String> tags = new HashSet<>(all);
+        // The matched words span all postings, including siblings that did not pass the filters.
+        boolean scoreTags = !filterOnlyTags.get(rank.slot());
         for (String tag : document.tags()) {
             String key = tagKey(tag);
-            if (any.contains(key) || !Collections.disjoint(indexedTokens(tag), matched)) {
+            if (any.contains(key) || (scoreTags && !Collections.disjoint(indexedTokens(tag), matched))) {
                 tags.add(key);
             }
         }

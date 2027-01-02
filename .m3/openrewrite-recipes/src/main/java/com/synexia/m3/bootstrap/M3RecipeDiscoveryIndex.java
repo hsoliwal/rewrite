@@ -68,12 +68,23 @@ public final class M3RecipeDiscoveryIndex {
                             String toolchainSha256, String policySha256) {
         public ReplayKey {
             hash(closureRoot, 64);
-            checked(occurrenceKey);
-            if (!occurrenceKey.matches("[0-9a-f]{64}:0(?:\\.[0-9]+){0,64}"))
-                throw new IllegalArgumentException("invalid replay occurrence");
+            checkReplayOccurrence(occurrenceKey);
             hash(inputSha256, 64);
             hash(toolchainSha256, 64);
             hash(policySha256, 64);
+        }
+    }
+
+    /** Require a canonical address that can fit in an ordered tree, even without its snapshot. */
+    private static void checkReplayOccurrence(String key) {
+        String[] path = checked(key).split("\\.", -1);
+        if (path.length > MAX_DEPTH + 1 || !path[0].matches("[0-9a-f]{64}:0"))
+            throw new IllegalArgumentException("invalid replay occurrence");
+        int remaining = MAX_NODES - 1;
+        for (int i = 1; i < path.length; i++) {
+            // Each descent requires the child itself and all its preceding siblings.
+            int ordinal = FrameReader.number(path[i], remaining - 1);
+            remaining -= ordinal + 1;
         }
     }
 
@@ -285,10 +296,10 @@ public final class M3RecipeDiscoveryIndex {
     public List<Match> search(String query, String category, Set<String> requiredTags, int limit) {
         if (limit < 1 || limit > MAX_NODES) throw new IllegalArgumentException("result limit");
         Set<String> terms = words(checked(query));
-        if (!query.isBlank() && terms.isEmpty()) return List.of();
         if (terms.size() > MAX_QUERY_TERMS) throw new IllegalArgumentException("query budget");
         checked(category);
         requiredTags.forEach(M3RecipeDiscoveryIndex::checked);
+        if (!query.isBlank() && terms.isEmpty()) return List.of();
         BitSet candidates = new BitSet(nodes.size());
         candidates.set(0, nodes.size());
         int[] scores = new int[nodes.size()];
